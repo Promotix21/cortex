@@ -50,9 +50,9 @@ providersRouter.get('/status', (req, res) => {
       },
       {
         id: 'kimi',
-        displayName: 'Kimi K2.6 (NVIDIA NIM)',
+        displayName: 'Kimi K2 Instruct (NVIDIA NIM)',
         isActive: provider === 'kimi',
-        models: [{ id: KIMI_MODEL, label: 'Kimi K2.6' }],
+        models: [{ id: KIMI_MODEL, label: 'Kimi K2 Instruct' }],
         region: 'Global (NVIDIA)',
       },
     ],
@@ -81,7 +81,7 @@ providersRouter.post('/switch', (req, res) => {
     'claude-cli': 'Switched to Claude Pro (CLI)',
     'bedrock': `Switched to AWS Bedrock — ${resolvedModel === BEDROCK_OPUS ? 'Claude Opus 4.7' : 'Claude Sonnet 4.6'}`,
     'devstral': 'Switched to Devstral 2 123B (Mistral AI)',
-    'kimi': 'Switched to Kimi K2.6 via NVIDIA NIM',
+    'kimi': 'Switched to Kimi K2 Instruct via NVIDIA NIM',
   };
 
   res.json({ success: true, activeProvider: provider, activeModel: resolvedModel, message: messages[provider as ActiveProvider] });
@@ -89,9 +89,15 @@ providersRouter.post('/switch', (req, res) => {
 
 // GET /api/providers/kimi/test — verify NVIDIA NIM connection
 providersRouter.get('/kimi/test', async (req, res) => {
-  const apiKey = process.env.NVIDIA_API_KEY;
+  // Prefer DB-stored key over env var (DB is the source of truth for user-configured keys)
+  let apiKey = process.env.NVIDIA_API_KEY;
+  try {
+    const db = getDb();
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'nvidia_api_key'").get() as any;
+    if (row?.value) apiKey = row.value;
+  } catch { /* DB not ready */ }
   if (!apiKey) {
-    res.status(401).json({ ok: false, error: 'NVIDIA_API_KEY not found in sidecar/.env' });
+    res.status(401).json({ ok: false, error: 'NVIDIA API key not configured. Add it in Settings → Model Providers.' });
     return;
   }
 

@@ -3,12 +3,13 @@ import { toast } from 'sonner';
 import { useSettingsStore } from '@/stores/settings-store';
 import { BudgetSettings } from '@/components/budget/BudgetSettings';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ModelProvidersSettings } from './ModelProvidersSettings';
 import { VaultPanel } from './VaultPanel';
 import { api } from '@/lib/api';
 import {
   CheckCircle, XCircle, RefreshCw,
   Terminal, Shield, Database, Trash2, Loader2, Zap, Globe, Copy, Check, Sparkles,
-  Server, Chrome, Wrench, Radio, Brain, GitCommit, Cloud,
+  Server, Chrome, Wrench, Radio, Brain, GitCommit, Cloud
 } from 'lucide-react';
 
 export function SettingsPanel() {
@@ -148,6 +149,9 @@ export function SettingsPanel() {
 
         {/* RIGHT COLUMN */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+
+          {/* Model Providers */}
+          <ModelProvidersSettings />
 
           {/* Services & Integrations */}
           <ServicesPanel />

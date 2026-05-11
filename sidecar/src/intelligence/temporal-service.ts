@@ -249,6 +249,13 @@ export async function buildMemory(projectId: string): Promise<{ factsCreated: nu
 
   const project = db.prepare(`SELECT name, path, type, company FROM projects WHERE id = ?`).get(projectId) as any;
 
+  // Fetch recent observations to inform the memory build
+  const observations = db.prepare(`
+    SELECT kind, title, room_tag FROM session_observations
+    WHERE project_id = ?
+    ORDER BY created_at DESC LIMIT 50
+  `).all(projectId) as any[];
+
   if (!brain) {
     return { factsCreated: 0, factsRetired: 0, errors: ['No project brain found — run Scan & Build Brain first'] };
   }
@@ -267,7 +274,7 @@ export async function buildMemory(projectId: string): Promise<{ factsCreated: nu
   }
 
   // ── Try Claude AI extraction first ──
-  const aiFacts = await extractFactsWithClaude(brain, project);
+  const aiFacts = await extractFactsWithClaude(brain, project, observations);
 
   if (aiFacts && aiFacts.length > 0) {
     console.log(`[buildMemory] Claude extracted ${aiFacts.length} facts for ${project?.name || projectId}`);
@@ -289,7 +296,7 @@ export async function buildMemory(projectId: string): Promise<{ factsCreated: nu
 /**
  * Use Claude to intelligently extract knowledge graph facts from project brain data.
  */
-async function extractFactsWithClaude(brain: any, project: any): Promise<FactInput[] | null> {
+async function extractFactsWithClaude(brain: any, project: any, observations: any[] = []): Promise<FactInput[] | null> {
   const brainContent = [
     brain.summary && `SUMMARY:\n${brain.summary}`,
     brain.architecture_notes && `ARCHITECTURE:\n${brain.architecture_notes}`,
@@ -299,14 +306,20 @@ async function extractFactsWithClaude(brain: any, project: any): Promise<FactInp
     brain.decisions && `DECISIONS:\n${brain.decisions.slice(0, 2000)}`,
   ].filter(Boolean).join('\n\n');
 
-  if (!brainContent.trim()) return null;
+  const obsContent = observations.length > 0
+    ? `SESSION OBSERVATIONS:\n${observations.map(o => `- [${o.kind.toUpperCase()}] ${o.title}${o.room_tag ? ` (Room: ${o.room_tag})` : ''}`).join('\n')}`
+    : '';
 
-  const prompt = `You are a knowledge graph builder for a developer workspace called Cortex. Analyze this project intelligence data and extract structured facts.
+  if (!brainContent.trim() && !obsContent) return null;
+
+  const prompt = `You are a knowledge graph builder for a developer workspace called Cortex. Analyze this project intelligence data and session observations to extract structured facts.
 
 PROJECT: ${project?.name || 'unknown'} (type: ${project?.type || 'unknown'})
 
 === PROJECT BRAIN DATA ===
 ${brainContent}
+
+${obsContent ? `=== RECENT OBSERVATIONS ===\n${obsContent}\n` : ''}
 
 === YOUR TASK ===
 

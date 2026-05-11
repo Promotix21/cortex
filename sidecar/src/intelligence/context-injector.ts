@@ -95,12 +95,36 @@ function assembleL0(projectId: string): { content: string; tokens: number } {
 // L1 — Critical Facts Layer (AAAK-compressed)
 // ============================================================
 
+function getActiveTasks(projectId: string): string {
+  const db = getDb();
+  try {
+    const tasks = db.prepare(`
+      SELECT title, status FROM tasks 
+      WHERE project_id = ? AND status != 'done'
+      ORDER BY created_at DESC LIMIT 15
+    `).all(projectId) as { title: string; status: string }[];
+
+    if (tasks.length === 0) return '';
+
+    return tasks.map(t => `[${t.status.toUpperCase()}] ${t.title}`).join(' | ');
+  } catch {
+    return '';
+  }
+}
+
 function assembleL1(projectId: string): { content: string; tokens: number; compressionRatio: number } {
   const brain = getProjectBrain(projectId);
   if (!brain) return { content: '', tokens: 0, compressionRatio: 1 };
 
   const parts: string[] = [];
   let originalTokens = 0;
+
+  // Add Active Tasks (Objectives)
+  const tasksStr = getActiveTasks(projectId);
+  if (tasksStr) {
+    parts.push(`[Objectives] ${tasksStr}`);
+    originalTokens += estimateTokens(tasksStr);
+  }
 
   // Compress summary
   if (brain.summary) {
