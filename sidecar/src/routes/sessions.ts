@@ -459,22 +459,38 @@ sessionsRouter.post('/', async (req, res) => {
   db.prepare('UPDATE projects SET last_opened = ? WHERE id = ?')
     .run(new Date().toISOString(), project_id);
 
-  // Spawn a terminal with `claude` command using the terminal manager
-  // (uses ring-buffer polling which works reliably with XTerminal frontend)
-  // Always start fresh — explicit resume uses the resume endpoint with --resume flag
-  // Pass --name so Claude stores the session with a name we can identify for resume
+  // Check active provider to decide what to spawn
+  let activeProvider = 'claude-cli';
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'active_provider'").get() as any;
+    if (row?.value) activeProvider = row.value;
+  } catch { /* use default */ }
+
   const tmgr = getTerminalManager();
+  const smgr = getSessionManager();
+  const sessionId = uuid(); // Pre-generate session ID
   const safeName = name.replace(/['"\\]/g, '');
   const colorEnv = 'FORCE_COLOR=3 COLORTERM=truecolor TERM=xterm-256color';
-  const terminal = tmgr.spawn(project_id, name, project.path, 'ai_session', 120, 40, `${colorEnv} claude --name "${safeName}"`);
+  
+  let spawnCmd = '';
+  if (activeProvider === 'claude-cli') {
+    spawnCmd = `${colorEnv} claude --name "${safeName}"`;
+  } else {
+    // Spawn our unified agent runtime with the pre-generated session ID
+    const isDev = process.env.NODE_ENV === 'development';
+    const runtimePath = isDev ? 'src/agent/unified-runtime.ts' : 'dist/agent/unified-runtime.js';
+    const nodeBin = isDev ? 'npx tsx' : 'node';
+    spawnCmd = `${colorEnv} ${nodeBin} ${runtimePath} --project ${project_id} --session ${sessionId} --name "${safeName}"`;
+  }
+
+  const terminal = tmgr.spawn(project_id, name, project.path, 'ai_session', 120, 40, spawnCmd);
 
   // Also create session record for tracking metrics (skip spawning claude — terminal handles it)
-  const mgr = getSessionManager();
-  const session = mgr.spawnSession(project_id, name, project.path, true);
+  const session = smgr.spawnSession(project_id, name, project.path, true, sessionId);
 
   // Link the terminal to the session (DB + in-memory)
   db.prepare('UPDATE claude_sessions SET terminal_id = ? WHERE id = ?').run(terminal.id, session.id);
-  mgr.setTerminalId(session.id, terminal.id);
+  smgr.setTerminalId(session.id, terminal.id);
 
   // Capture Claude Code's session ID from terminal output for proper resume
   let claudeIdCaptured = false;
@@ -498,13 +514,13 @@ sessionsRouter.post('/', async (req, res) => {
   // Wire terminal output + exit events to session tracking
   tmgr.on('terminal:output', ({ terminalId, data }: { terminalId: string; data: string }) => {
     if (terminalId === terminal.id) {
-      mgr.recordTerminalOutput(terminalId, data);
+      smgr.recordTerminalOutput(terminalId, data);
       captureClaudeSessionId({ terminalId, data });
     }
   });
   tmgr.on('terminal:exit', ({ terminalId, exitCode }: { terminalId: string; exitCode: number }) => {
     if (terminalId === terminal.id) {
-      mgr.markSessionCompleted(terminalId, exitCode);
+      smgr.markSessionCompleted(terminalId, exitCode);
     }
   });
 

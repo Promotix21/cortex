@@ -115,8 +115,8 @@ export class SessionManager extends EventEmitter {
   /**
    * Spawn a new Claude Code session for a project
    */
-  spawnSession(projectId: string, sessionName: string, projectPath: string, skipClaude = false): SessionInfo {
-    const id = uuid();
+  spawnSession(projectId: string, sessionName: string, projectPath: string, skipClaude = false, existingId?: string): SessionInfo {
+    const id = existingId || uuid();
     const now = new Date().toISOString();
 
     let ptyProcess: pty.IPty | null = null;

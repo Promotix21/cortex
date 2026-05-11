@@ -82,6 +82,7 @@ providersRouter.post('/switch', (req, res) => {
     'bedrock': `Switched to AWS Bedrock — ${resolvedModel === BEDROCK_OPUS ? 'Claude Opus 4.7' : 'Claude Sonnet 4.6'}`,
     'devstral': 'Switched to Devstral 2 123B (Mistral AI)',
     'kimi': 'Switched to Kimi K2 Instruct via NVIDIA NIM',
+    'gemini-native': 'Switched to Gemini 1.5 Pro (Native SDK)',
   };
 
   res.json({ success: true, activeProvider: provider, activeModel: resolvedModel, message: messages[provider as ActiveProvider] });

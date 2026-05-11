@@ -92,6 +92,7 @@ The system operates on a 36-table SQLite database. Key tables include:
 - Credential Vault (Encrypted).
 - **Task Context Injection:** AI is now aware of active objectives via the L1 memory layer.
 - **Autonomous Backfill:** Session observations are synthesized into Knowledge Graph facts.
+- **Unified Agent Runtime:** A provider-agnostic autonomous engine (Plan -> Execute -> Reflect) that runs Kimi, Bedrock, and Gemini directly in Cortex terminal tabs.
 
 ### Partially Implemented / Simplified ⚠️
 - **Playbooks:** Basic step execution works, but lacks robust conditional branching.

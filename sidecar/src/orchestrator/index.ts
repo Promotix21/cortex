@@ -3,11 +3,9 @@ import { getProjectBrain } from '../chat/chat-service.js';
 import { getDb } from '../db/index.js';
 import { Anthropic } from '@anthropic-ai/sdk';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { BedrockRuntimeClient, ConverseStreamCommand } from '@aws-sdk/client-bedrock-runtime';
-import { spawn } from 'child_process';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { v4 as uuid } from 'uuid';
 import { canSpawnSession } from '../intelligence/budget-guard.js';
-import { findClaudeBinary } from '../utils/binaries.js';
 import { shadowBus } from './event-bus.js';
 import { analyzePrompt, buildReflection } from './plan.js';
 import { computeImpactForFiles } from '../intelligence/impact-graph.js';
@@ -15,6 +13,13 @@ import { searchCodebase, formatSearchResults } from '../intelligence/search-engi
 import { getProjectStructureSummary } from '../intelligence/file-indexer.js';
 import { getMasterpieceContext } from '../intelligence/masterpiece-context.js';
 import { TOOLS_LIST, handleToolCall } from '../mcp/mcp-server.js';
+
+// Adapters
+import { ProviderAdapter, AgentContext } from './adapters/base.js';
+import { ClaudeCliAdapter } from './adapters/claude-cli.js';
+import { BedrockAdapter } from './adapters/bedrock.js';
+import { GeminiAdapter } from './adapters/gemini.js';
+import { OpenAICompatibleAdapter } from './adapters/openai-compatible.js';
 
 export const BEDROCK_SONNET = 'us.anthropic.claude-sonnet-4-6';
 export const BEDROCK_OPUS = 'us.anthropic.claude-opus-4-7';
@@ -44,7 +49,7 @@ export interface InteractionOptions {
  * AI Orchestrator
  *
  * The central coordination layer for all AI interactions.
- * Now supports multi-provider orchestration and autonomous tool loops.
+ * Now supports multi-provider orchestration via the Provider Adapter architecture.
  */
 export class AIOrchestrator {
   private static instance: AIOrchestrator;
@@ -56,6 +61,8 @@ export class AIOrchestrator {
   private bedrockClient: BedrockRuntimeClient | null = null;
   private activeProvider: ActiveProvider = 'claude-cli';
   private bedrockModel: string = BEDROCK_SONNET;
+
+  private adapters: Map<string, ProviderAdapter> = new Map();
 
   private constructor() {
     this.initProviders();
@@ -119,6 +126,38 @@ export class AIOrchestrator {
       config.credentials = { accessKeyId: awsAccessKey, secretAccessKey: awsSecretKey };
     }
     this.bedrockClient = new BedrockRuntimeClient(config);
+
+    // Re-initialize adapters
+    this.adapters.clear();
+    this.adapters.set('claude-cli', new ClaudeCliAdapter());
+    
+    if (this.bedrockClient) {
+      this.adapters.set('bedrock', new BedrockAdapter(this.bedrockClient, this.bedrockModel));
+      this.adapters.set('devstral', new BedrockAdapter(this.bedrockClient, DEVSTRAL_MODEL));
+    }
+    
+    if (this.gemini) {
+      this.adapters.set('gemini-native', new GeminiAdapter(this.gemini, GEMINI_MODEL));
+    }
+    
+    if (this.nvidiaApiKey) {
+      this.adapters.set('kimi', new OpenAICompatibleAdapter(
+        'kimi', 
+        'https://integrate.api.nvidia.com/v1', 
+        this.nvidiaApiKey, 
+        KIMI_MODEL, 
+        false // Kimi K2 Instruct doesn't support tools yet
+      ));
+    }
+    
+    if (this.openrouterApiKey) {
+       this.adapters.set('openrouter', new OpenAICompatibleAdapter(
+         'openrouter',
+         'https://openrouter.ai/api/v1',
+         this.openrouterApiKey,
+         'anthropic/claude-3.5-sonnet'
+       ));
+    }
   }
 
   setActiveProvider(provider: ActiveProvider, model?: string) {
@@ -139,6 +178,10 @@ export class AIOrchestrator {
 
   getActiveProvider() {
     return { provider: this.activeProvider, model: this.bedrockModel };
+  }
+
+  getAdapter(providerId: string): ProviderAdapter | undefined {
+    return this.adapters.get(providerId);
   }
 
   /**
@@ -195,8 +238,10 @@ export class AIOrchestrator {
     const brain = getProjectBrain(options.projectId);
     const systemPrompt = this.buildAgenticPrompt(brain, structureSummary, semanticCodeContext, palaceContext);
 
-    // kimi has no working tool calls so file context must travel in the user message
-    const fileInSystemPrompt = route === 'bedrock' || route === 'anthropic';
+    const adapter = this.adapters.get(route) || this.adapters.get('claude-cli')!;
+    
+    // File context injection logic shifted to adapter capabilities or specific overrides
+    const fileInSystemPrompt = adapter.capabilities.supportsFunctionCalling;
     const userPrompt = !fileInSystemPrompt && options.fileContext ? `${options.fileContext}\n\n---\n${prompt}` : prompt;
 
     // 6. Execute Autonomous Tool Loop
@@ -206,20 +251,23 @@ export class AIOrchestrator {
     let errorMessage: string | undefined;
 
     try {
-      const router = this.getRouter(route);
       let iteration = 0;
       const maxIterations = 5;
       let currentPrompt = userPrompt;
       let toolResults: any[] = [];
+      const context: AgentContext = {
+        projectId: options.projectId,
+        sessionId: options.sessionId,
+        history: options.history || [],
+        systemPrompt
+      };
 
       while (iteration < maxIterations) {
         iteration++;
         let toolCallsFound = false;
-        let assistantContent = '';
 
-        for await (const event of router.call(this, currentPrompt, systemPrompt, { ...options, toolResults })) {
+        for await (const event of adapter.streamCompletion(currentPrompt, context, TOOLS_LIST, toolResults)) {
           if (event.type === 'chunk') {
-            assistantContent += event.content;
             chunkCount++;
             totalChars += event.content.length;
             yield event;
@@ -232,6 +280,8 @@ export class AIOrchestrator {
             } catch (err: any) {
               toolResults.push({ callId: event.id, name: event.name, error: err.message });
             }
+          } else if (event.type === 'usage') {
+            this.logUsage(route, options.model || route, event.inputTokens, event.outputTokens, 0);
           } else if (event.type === 'error') {
             outcome = 'error';
             errorMessage = event.content;
@@ -284,164 +334,6 @@ export class AIOrchestrator {
     return (useCLI || !this.anthropic) ? 'claude-cli' : 'anthropic';
   }
 
-  private getRouter(route: string) {
-    switch (route) {
-      case 'claude-cli': return this.routeToClaudeCLI;
-      case 'anthropic': return this.routeToAnthropic;
-      case 'bedrock': return this.routeToBedrock;
-      case 'devstral': return this.routeToDevstral;
-      case 'kimi': return this.routeToKimi;
-      case 'gemini-native': return this.routeToGeminiNative;
-      case 'openrouter': return this.routeToOpenRouter;
-      default: return this.routeToClaudeCLI;
-    }
-  }
-
-  private async *routeToBedrock(prompt: string, system: string, options: InteractionOptions) {
-    const modelId = options.model === 'opus' ? BEDROCK_OPUS : this.bedrockModel;
-    yield* this.routeToBedrockModel(modelId, 'bedrock', prompt, system, options);
-  }
-
-  private async *routeToDevstral(prompt: string, system: string, options: InteractionOptions) {
-    yield* this.routeToBedrockModel(DEVSTRAL_MODEL, 'devstral', prompt, system, options);
-  }
-
-  private async *routeToKimi(prompt: string, system: string, options: InteractionOptions) {
-    const apiKey = this.nvidiaApiKey || process.env.NVIDIA_API_KEY;
-    if (!apiKey) { yield { type: 'error', content: 'NVIDIA_API_KEY missing. Please add it in Settings.' }; return; }
-    const history = (options.history ?? []).map(t => ({ role: t.role, content: t.content }));
-    // Kimi K2 Instruct doesn't support OpenAI function calling — send no tools, rely on system prompt context
-    yield* this.routeToOpenAICompatible('https://integrate.api.nvidia.com/v1', apiKey, KIMI_MODEL, 'kimi', prompt, system, history, options.toolResults, false);
-  }
-
-  private async *routeToBedrockModel(modelId: string, providerType: string, prompt: string, system: string, options: InteractionOptions) {
-    const start = Date.now();
-    try {
-      const history = (options.history ?? []).map(t => ({ role: t.role, content: [{ text: t.content }] }));
-      const toolConfig = { tools: TOOLS_LIST, toolChoice: { auto: {} } };
-      const messages: any[] = [...history, { role: 'user', content: [{ text: prompt }] }];
-      
-      // Inject previous tool results if any
-      if (options.toolResults && options.toolResults.length > 0) {
-        const lastMsg = messages[messages.length - 1];
-        lastMsg.content = [...lastMsg.content, ...options.toolResults.map(tr => ({
-          toolResult: { toolUseId: tr.callId, content: [{ text: JSON.stringify(tr.result || tr.error) }] }
-        }))];
-      }
-
-      const command = new ConverseStreamCommand({
-        modelId, messages, system: [{ text: system }],
-        toolConfig,
-        inferenceConfig: { maxTokens: 4096, temperature: 0.5 },
-      });
-
-      const response = await this.bedrockClient!.send(command);
-      let inputTokens = 0, outputTokens = 0;
-
-      if (response.stream) {
-        let currentTool: { id: string; name: string; inputJson: string } | null = null;
-        for await (const chunk of response.stream) {
-          if (chunk.contentBlockDelta?.delta?.text) {
-            yield { type: 'chunk', content: chunk.contentBlockDelta.delta.text };
-          }
-          if (chunk.contentBlockStart?.start?.toolUse) {
-            const tu = chunk.contentBlockStart.start.toolUse;
-            currentTool = { id: tu.toolUseId!, name: tu.name!, inputJson: '' };
-          }
-          // Tool input arrives as JSON fragments in contentBlockDelta, not in contentBlockStart
-          if (chunk.contentBlockDelta?.delta?.toolUse?.input) {
-            if (currentTool) currentTool.inputJson += chunk.contentBlockDelta.delta.toolUse.input;
-          }
-          if (chunk.contentBlockStop != null && currentTool) {
-            try {
-              yield { type: 'tool_use', id: currentTool.id, name: currentTool.name, args: JSON.parse(currentTool.inputJson || '{}') };
-            } catch { /* malformed tool input JSON */ }
-            currentTool = null;
-          }
-          if (chunk.metadata?.usage) { inputTokens = chunk.metadata.usage.inputTokens; outputTokens = chunk.metadata.usage.outputTokens; }
-        }
-      }
-      this.logUsage(providerType, modelId, inputTokens, outputTokens, Date.now() - start);
-    } catch (e: any) { yield { type: 'error', content: `Bedrock error: ${e.message}` }; }
-  }
-
-  private async *routeToClaudeCLI(prompt: string, system: string, options: InteractionOptions) {
-    const historyLines = (options.history ?? []).map(t => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.content}`).join('\n');
-    const fullPrompt = historyLines ? `${system}\n\n## History:\n${historyLines}\n\nUser: ${prompt}` : `${system}\n\nUser: ${prompt}`;
-    try {
-      const claudePath = findClaudeBinary() || 'claude';
-      const claude = spawn(claudePath, ['-p', fullPrompt], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, HOME: process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME },
-      });
-      let fullResponse = '';
-      for await (const chunk of claude.stdout) {
-        const text = chunk.toString();
-        fullResponse += text;
-        yield { type: 'chunk', content: text };
-      }
-      yield { type: 'done', content: fullResponse.trim() };
-    } catch (err: any) { yield { type: 'error', content: `Claude CLI error: ${err.message}` }; }
-  }
-
-  private async *routeToOpenAICompatible(baseUrl: string, apiKey: string, model: string, provider: string, prompt: string, system: string, history: any[], toolResults?: any[], enableTools = true) {
-    const start = Date.now();
-    try {
-      const messages: any[] = [{ role: 'system', content: system }, ...history, { role: 'user', content: prompt }];
-      // Inject tool results in proper OpenAI format (role: 'tool'), not as a system message
-      if (toolResults && toolResults.length > 0) {
-        for (const tr of toolResults) {
-          messages.push({ role: 'tool', tool_call_id: tr.callId, content: JSON.stringify(tr.result ?? tr.error ?? '') });
-        }
-      }
-      const toolsPayload = enableTools
-        ? TOOLS_LIST.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }))
-        : undefined;
-      const response = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model, messages, stream: true, max_tokens: 4096, temperature: 0.5,
-          ...(toolsPayload ? { tools: toolsPayload } : {}),
-        })
-      });
-      if (!response.ok) throw new Error(`API error: ${response.status}`);
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
-      // Tool call args arrive as fragments across multiple SSE events — accumulate by index
-      const toolCallAccum: Record<number, { id: string; name: string; args: string }> = {};
-      while (reader) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        for (const line of chunk.split('\n').filter(l => l.startsWith('data: '))) {
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-          try {
-            const delta = JSON.parse(data).choices[0]?.delta;
-            if (delta?.content) yield { type: 'chunk', content: delta.content };
-            if (delta?.tool_calls) {
-              for (const tc of delta.tool_calls) {
-                const idx: number = tc.index ?? 0;
-                if (!toolCallAccum[idx]) toolCallAccum[idx] = { id: '', name: '', args: '' };
-                if (tc.id) toolCallAccum[idx].id = tc.id;
-                if (tc.function?.name) toolCallAccum[idx].name = tc.function.name;
-                if (tc.function?.arguments) toolCallAccum[idx].args += tc.function.arguments;
-              }
-            }
-          } catch {}
-        }
-      }
-      // Yield fully-assembled tool calls after stream completes
-      for (const tc of Object.values(toolCallAccum)) {
-        try {
-          yield { type: 'tool_use', id: tc.id, name: tc.name, args: JSON.parse(tc.args || '{}') };
-        } catch { /* malformed args JSON */ }
-      }
-      this.logUsage(provider, model, 0, 0, Date.now() - start);
-    } catch (err: any) { yield { type: 'error', content: `${provider} error: ${err.message}` }; }
-  }
-
   private checkPolicy(prompt: string, projectId: string) {
     const db = getDb();
     const restricted = db.prepare("SELECT action_pattern, reason FROM execution_policies WHERE (project_id = ? OR project_id IS NULL) AND policy = 'restrict'").all(projectId) as any[];
@@ -458,61 +350,6 @@ export class AIOrchestrator {
         .run(uuid(), provider, model, input, output, latency);
     } catch {}
   }
-
-  private async *routeToAnthropic(p: string, s: string, o: InteractionOptions) { yield { type: 'error', content: 'Anthropic SDK routing not implemented.' }; }
-  private async *routeToGeminiNative(prompt: string, system: string, options: InteractionOptions) {
-    if (!this.gemini) { yield { type: 'error', content: 'Gemini API key missing. Please add it in Settings.' }; return; }
-    const start = Date.now();
-
-    try {
-      const model = this.gemini.getGenerativeModel({
-        model: options.model || GEMINI_MODEL,
-        systemInstruction: system,
-        tools: [{
-          functionDeclarations: TOOLS_LIST.map(t => ({
-            name: t.name,
-            description: t.description,
-            parameters: t.inputSchema as any,
-          }))
-        }]
-      });
-
-      const history = (options.history ?? []).map(t => ({
-        role: t.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: t.content }]
-      }));
-
-      const chat = model.startChat({ history });
-      const result = await chat.sendMessageStream(prompt);
-
-      let fullResponse = '';
-      for await (const chunk of result.stream) {
-        const text = chunk.text();
-        if (text) {
-          fullResponse += text;
-          yield { type: 'chunk', content: text };
-        }
-
-        const call = chunk.functionCalls();
-        if (call && call.length > 0) {
-          for (const c of call) {
-            yield { type: 'tool_use', id: uuid(), name: c.name, args: c.args };
-          }
-        }
-      }
-
-      const metadata = await result.response;
-      this.logUsage('gemini-native', options.model || GEMINI_MODEL, 
-        metadata.usageMetadata?.promptTokenCount || 0, 
-        metadata.usageMetadata?.candidatesTokenCount || 0, 
-        Date.now() - start);
-
-    } catch (err: any) {
-      yield { type: 'error', content: `Gemini error: ${err.message}` };
-    }
-  }
-
-  private async *routeToOpenRouter(p: string, s: string, o: InteractionOptions) { yield { type: 'error', content: 'OpenRouter routing not implemented.' }; }
 }
 
 export const orchestrator = AIOrchestrator.getInstance();
