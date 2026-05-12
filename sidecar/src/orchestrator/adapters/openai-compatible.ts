@@ -63,7 +63,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         })
       });
 
-      if (!response.ok) throw new Error(`API error: ${response.status}`);
+      if (!response.ok) {
+        if (response.status === 429) throw new Error('Rate limit hit — NVIDIA NIM allows ~40 req/min. Wait a moment and retry.');
+        throw new Error(`API error: ${response.status}`);
+      }
       
       const reader = response.body?.getReader();
       const decoder = new TextDecoder();
