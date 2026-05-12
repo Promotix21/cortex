@@ -159,11 +159,13 @@ export const api = {
     request<{ history: SessionHistoryEntry[] }>(`/api/sessions/${id}/history`),
   getSessionTodos: (id: string) =>
     request<{ todos: Array<{ id: string; content: string; status: string; priority: string }> }>(`/api/sessions/${id}/todos`),
-  spawnSession: (projectId: string, name: string) =>
+  spawnSession: (projectId: string, name: string, brief?: string) =>
     request<{ session: Session }>('/api/sessions', {
       method: 'POST',
-      body: JSON.stringify({ project_id: projectId, name }),
+      body: JSON.stringify({ project_id: projectId, name, ...(brief ? { brief } : {}) }),
     }),
+  getStartupBrief: (projectId: string) =>
+    request<{ projectName: string; projectPath: string; sections: Array<{ id: string; title: string; content: string; tokens: number; available: boolean }> }>(`/api/intelligence/startup-brief/${projectId}`),
   sendInput: (sessionId: string, input: string) =>
     request<{ success: boolean }>(`/api/sessions/${sessionId}/input`, {
       method: 'POST',

@@ -13,6 +13,7 @@ export interface RuntimeOptions {
   projectId: string;
   sessionId: string;
   maxIterations?: number;
+  launchBrief?: string;
 }
 
 /**
@@ -37,18 +38,31 @@ export class AgentRuntime {
     
     // 1. Context Assembly
     const { content: palaceContext } = assembleContext(projectId);
-    const structureSummary = getProjectStructureSummary(projectId);
     const db = getDb();
     const project = db.prepare('SELECT path FROM projects WHERE id = ?').get(projectId) as any;
-    const searchResults = await searchCodebase(projectId, project?.path || '', input);
-    const semanticCodeContext = formatSearchResults(searchResults);
     const brain = getProjectBrain(projectId);
+
+    // For tool-capable providers (Mistral, Bedrock) skip pre-injecting file tree and
+    // semantic search — the model fetches what it needs via Cortex MCP tools on demand.
+    // For non-tool providers (Kimi) inject upfront since they can't request context.
+    const orchestratorForCaps = AIOrchestrator.getInstance();
+    const { provider: capProvider } = orchestratorForCaps.getActiveProvider();
+    const capAdapter = orchestratorForCaps.getAdapter(capProvider) || orchestratorForCaps.getAdapter('claude-cli')!;
+    const hasTools = capAdapter?.capabilities.supportsFunctionCalling ?? false;
+
+    let structureSummary = '';
+    let semanticCodeContext = '';
+    if (!hasTools) {
+      structureSummary = getProjectStructureSummary(projectId);
+      const searchResults = await searchCodebase(projectId, project?.path || '', input);
+      semanticCodeContext = formatSearchResults(searchResults);
+    }
     
     // 2. Build System Prompt
     const orchestratorForPrompt = AIOrchestrator.getInstance();
     const { provider: activeProvider } = orchestratorForPrompt.getActiveProvider();
     const activeAdapter = orchestratorForPrompt.getAdapter(activeProvider) || orchestratorForPrompt.getAdapter('claude-cli')!;
-    const systemPrompt = this.buildSystemPrompt(brain, structureSummary, semanticCodeContext, palaceContext, activeAdapter?.capabilities.supportsFunctionCalling ?? false);
+    const systemPrompt = this.buildSystemPrompt(brain, structureSummary, semanticCodeContext, palaceContext, activeAdapter?.capabilities.supportsFunctionCalling ?? false, this.options.launchBrief);
     
     const context: AgentContext = {
       projectId,
@@ -109,19 +123,24 @@ export class AgentRuntime {
     yield { type: 'done', content: assistantResponse };
   }
 
-  private buildSystemPrompt(brain: any, structure: string, code: string, memory: string, supportsTools: boolean): string {
+  private buildSystemPrompt(brain: any, structure: string, code: string, memory: string, supportsTools: boolean, launchBrief?: string): string {
     const parts = [
       'You are Cortex, an autonomous AI Software Engineer.',
       ...(supportsTools
         ? ['You have full access to Cortex workspace tools via the "cortex" gateway tool.', 'Use these tools to investigate the codebase, run tests, and manage the project.']
         : ['Analyse the codebase context below and answer clearly. You cannot call external tools in this session.']),
-      '',
-      '## CODEBASE MAP', structure || 'Unknown.',
-      '',
-      '## RELEVANT SNIPPETS', code || 'None.',
-      '',
-      '## TEMPORAL MEMORY', memory || 'None.',
     ];
+
+    if (launchBrief?.trim()) {
+      parts.push('', launchBrief.trim());
+    }
+
+    if (!supportsTools) {
+      parts.push('', '## CODEBASE MAP', structure || 'Unknown.');
+      parts.push('', '## RELEVANT SNIPPETS', code || 'None.');
+    }
+
+    parts.push('', '## TEMPORAL MEMORY', memory || 'None.');
     if (brain?.conventions) parts.push('', '## CONVENTIONS', brain.conventions);
     return parts.join('\n');
   }

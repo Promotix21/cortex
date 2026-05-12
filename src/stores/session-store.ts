@@ -17,7 +17,7 @@ interface SessionStore {
   fetchActiveSessions: () => Promise<void>;
   fetchLiveWork: () => Promise<void>;
   fetchUsage: () => Promise<void>;
-  spawnSession: (projectId: string, name: string) => Promise<Session>;
+  spawnSession: (projectId: string, name: string, brief?: string) => Promise<Session>;
   stopSession: (id: string) => Promise<void>;
   killSession: (id: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
@@ -73,9 +73,9 @@ export const useSessionStore = create<SessionStore>((set, _get) => ({
     }
   },
 
-  spawnSession: async (projectId, name) => {
+  spawnSession: async (projectId, name, brief?) => {
     try {
-      const data = await api.spawnSession(projectId, name);
+      const data = await api.spawnSession(projectId, name, brief);
       const session = data.session;
       set(s => ({
         sessions: [session, ...s.sessions],

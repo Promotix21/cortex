@@ -10,6 +10,7 @@ import { handlePrime, handleHint, handleTodoWrite } from '../intelligence/hook-h
 import { handleSessionEnd } from '../intelligence/session-end.js';
 import { installCortexHooks, uninstallCortexHooks, getHookStatus } from '../intelligence/hook-installer.js';
 import { runBackfill, getBackfillStatus } from '../intelligence/backfill.js';
+import { getProjectBriefData } from '../intelligence/startup-brief.js';
 
 export const intelligenceRouter: ReturnType<typeof Router> = Router();
 
@@ -694,4 +695,14 @@ intelligenceRouter.get('/brain-panel/:projectId', (req, res) => {
       recent: recentConsults,
     },
   });
+});
+
+// GET /api/intelligence/startup-brief/:projectId — return structured brief data for the launch panel
+intelligenceRouter.get('/startup-brief/:projectId', (req, res) => {
+  try {
+    const data = getProjectBriefData(req.params.projectId);
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
 });

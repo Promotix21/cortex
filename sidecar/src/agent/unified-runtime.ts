@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import * as readline from 'readline';
+import * as fs from 'fs';
 import { initDb, getDb } from '../db/index.js';
 import { AgentRuntime } from './agent-runtime.js';
 import { AIOrchestrator } from '../orchestrator/index.js';
@@ -10,11 +11,22 @@ const args = process.argv.slice(2);
 let projectId = '';
 let sessionId = '';
 let name = '';
+let briefFile = '';
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--project' && args[i+1]) projectId = args[i+1];
   if (args[i] === '--session' && args[i+1]) sessionId = args[i+1];
   if (args[i] === '--name' && args[i+1]) name = args[i+1];
+  if (args[i] === '--brief' && args[i+1]) briefFile = args[i+1];
+}
+
+// Load brief from temp file if provided (written by sessions.ts at spawn time)
+let launchBrief = '';
+if (briefFile) {
+  try {
+    launchBrief = fs.readFileSync(briefFile, 'utf-8');
+    fs.unlinkSync(briefFile); // clean up immediately
+  } catch { /* brief is optional — non-fatal */ }
 }
 
 if (!projectId || !sessionId) {
@@ -33,7 +45,8 @@ AIOrchestrator.getInstance().reloadProviders();
 const runtime = new AgentRuntime({
   projectId,
   sessionId,
-  maxIterations: 10
+  maxIterations: 10,
+  launchBrief,
 });
 
 const orchestrator = AIOrchestrator.getInstance();
@@ -50,6 +63,13 @@ const rl = readline.createInterface({
 console.log(`\x1b[1m\x1b[35m=== Cortex Unified Agent Runtime ===\x1b[0m`);
 console.log(`Provider: \x1b[32m${providerInfo.provider}\x1b[0m | Model: \x1b[32m${providerInfo.model || 'default'}\x1b[0m`);
 console.log(`Session: ${name || sessionId}`);
+if (launchBrief) {
+  console.log(`\x1b[2m\x1b[33m─── Session Context ──────────────────────\x1b[0m`);
+  // Show just the first 6 lines of the brief as a compact header
+  const briefPreview = launchBrief.split('\n').filter(l => l.trim()).slice(0, 6).join('\n');
+  console.log(`\x1b[2m${briefPreview}\x1b[0m`);
+  console.log(`\x1b[2m\x1b[33m──────────────────────────────────────────\x1b[0m`);
+}
 console.log(`Type /exit to quit. Type /tasks to see current objectives.\n`);
 
 rl.prompt();

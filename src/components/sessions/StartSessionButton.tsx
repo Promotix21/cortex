@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useSessionStore } from '@/stores/session-store';
 import { api } from '@/lib/api';
 import { Play, X, Terminal, Cloud, ChevronDown, Code2, Zap } from 'lucide-react';
+import { StartingContextPanel } from './StartingContextPanel';
 
 interface StartSessionButtonProps {
   projectId: string;
@@ -20,6 +21,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
   const { spawnSession } = useSessionStore();
 
   const [showForm, setShowForm] = useState(false);
+  const [showBriefPanel, setShowBriefPanel] = useState(false);
   const [sessionName, setSessionName] = useState('');
   const [spawning, setSpawning] = useState(false);
   const [error, setError] = useState('');
@@ -38,7 +40,13 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
     });
   }, [showForm]);
 
-  const handleStart = async () => {
+  const handleStart = () => {
+    // Show the brief panel before actually spawning
+    setShowBriefPanel(true);
+  };
+
+  const handleLaunch = async (brief: string) => {
+    setShowBriefPanel(false);
     setSpawning(true);
     setError('');
     try {
@@ -46,7 +54,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
       // Always sync provider to DB — sessions.ts reads active_provider to pick the spawn path,
       // so if the user switched from Kimi back to Claude CLI, we must update the DB too.
       await api.switchProvider(activeProvider, activeProvider === 'bedrock' ? bedrockModel : undefined);
-      await spawnSession(projectId, name);
+      await spawnSession(projectId, name, brief || undefined);
       setShowForm(false);
       setSessionName('');
     } catch (err: any) {
@@ -245,6 +253,14 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
       </div>
 
       {error && <span style={{ fontSize: 13, color: 'var(--error)' }}>{error}</span>}
+
+      {showBriefPanel && (
+        <StartingContextPanel
+          projectId={projectId}
+          onLaunch={handleLaunch}
+          onCancel={() => setShowBriefPanel(false)}
+        />
+      )}
     </div>
   );
 }

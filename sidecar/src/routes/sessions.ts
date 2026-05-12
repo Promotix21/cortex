@@ -409,7 +409,7 @@ sessionsRouter.post('/:id/resume', async (req, res) => {
 
 // POST /api/sessions — spawn a new session
 sessionsRouter.post('/', async (req, res) => {
-  const { project_id, name } = req.body;
+  const { project_id, name, brief } = req.body;
 
   if (!project_id || !name) {
     res.status(400).json({ error: 'project_id and name are required' });
@@ -486,7 +486,13 @@ sessionsRouter.post('/', async (req, res) => {
       ? `${sidecarDir}/src/agent/unified-runtime.ts`
       : `${sidecarDir}/dist/agent/unified-runtime.js`;
     const nodeBin = isDev ? 'npx tsx' : 'node';
-    spawnCmd = `${colorEnv} ${nodeBin} ${runtimePath} --project ${project_id} --session ${sessionId} --name "${safeName}"`;
+    let briefArg = '';
+    if (brief?.trim()) {
+      const briefFile = `/tmp/.cortex-brief-${sessionId}.md`;
+      fs.writeFileSync(briefFile, brief, 'utf-8');
+      briefArg = ` --brief "${briefFile}"`;
+    }
+    spawnCmd = `${colorEnv} ${nodeBin} ${runtimePath} --project ${project_id} --session ${sessionId} --name "${safeName}"${briefArg}`;
   }
 
   const terminal = tmgr.spawn(project_id, name, project.path, 'ai_session', 120, 40, spawnCmd);
@@ -565,16 +571,18 @@ sessionsRouter.post('/', async (req, res) => {
     }
   }, 8000);
 
-  // AUTO-INJECT context as Claude's FIRST prompt after it boots
-  // This ensures Claude has project intelligence from the start without needing to read files
-  if (contextInjected) {
+  // AUTO-INJECT context as Claude's FIRST prompt after it boots (Claude CLI only)
+  // For unified runtime, context is injected at the system-prompt level.
+  if (activeProvider === 'claude-cli' && contextInjected) {
     const { content: contextContent } = assembleContext(project_id);
     if (contextContent) {
-      // Wait for Claude to boot (~4 seconds), then send the context as first prompt
       setTimeout(() => {
-        const firstPrompt = `Read and internalize this project context from Cortex (our AI workspace). Use it to inform all your responses in this session. Do NOT summarize it back to me — just acknowledge briefly and wait for my actual task.\n\n${contextContent}`;
+        const briefHeader = brief?.trim()
+          ? `${brief.trim()}\n\n---\n\n`
+          : '';
+        const firstPrompt = `${briefHeader}Read and internalize this project context from Cortex (our AI workspace). Use it to inform all your responses in this session. Do NOT summarize it back to me — just acknowledge briefly and wait for my actual task.\n\n${contextContent}`;
         tmgr.write(terminal.id, firstPrompt + '\r');
-        console.log(`[sessions] Auto-injected context into session ${session.id} (~${contextContent.length} chars)`);
+        console.log(`[sessions] Auto-injected context${brief ? ' + session brief' : ''} into ${session.id} (~${firstPrompt.length} chars)`);
       }, 5000);
     }
   }
