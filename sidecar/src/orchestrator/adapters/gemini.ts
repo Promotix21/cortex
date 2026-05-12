@@ -41,10 +41,21 @@ export class GeminiAdapter implements ProviderAdapter {
         parts: [{ text: t.content }]
       }));
 
-      // In a real loop, tool results would be passed back in history.
-      // For the first pass of the refactor, we keep it simple.
       const chat = model.startChat({ history });
-      const result = await chat.sendMessageStream(prompt);
+
+      // If there are tool results from a previous iteration, inject them as function responses
+      // before sending the new prompt so the model has full context
+      let result;
+      if (toolResults && toolResults.length > 0) {
+        const functionResponses = toolResults.map(tr => ({
+          functionResponse: {
+            name: tr.name,
+            response: { output: tr.result ?? tr.error ?? '' }
+          }
+        }));
+        await chat.sendMessage(functionResponses);
+      }
+      result = await chat.sendMessageStream(prompt);
 
       for await (const chunk of result.stream) {
         const text = chunk.text();

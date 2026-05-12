@@ -476,9 +476,15 @@ sessionsRouter.post('/', async (req, res) => {
   if (activeProvider === 'claude-cli') {
     spawnCmd = `${colorEnv} claude --name "${safeName}"`;
   } else {
-    // Spawn our unified agent runtime with the pre-generated session ID
+    // Spawn our unified agent runtime — must use absolute path because the terminal
+    // cwd is the user's project directory, not the sidecar bundle directory.
     const isDev = process.env.NODE_ENV === 'development';
-    const runtimePath = isDev ? 'src/agent/unified-runtime.ts' : 'dist/agent/unified-runtime.js';
+    const sidecarDir = isDev
+      ? new URL('../../..', import.meta.url).pathname          // dev: sidecar/src/routes → sidecar/
+      : '/usr/lib/Cortex/sidecar-bundle';                      // prod: installed bundle
+    const runtimePath = isDev
+      ? `${sidecarDir}/src/agent/unified-runtime.ts`
+      : `${sidecarDir}/dist/agent/unified-runtime.js`;
     const nodeBin = isDev ? 'npx tsx' : 'node';
     spawnCmd = `${colorEnv} ${nodeBin} ${runtimePath} --project ${project_id} --session ${sessionId} --name "${safeName}"`;
   }

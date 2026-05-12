@@ -43,9 +43,9 @@ providersRouter.get('/status', (req, res) => {
       },
       {
         id: 'devstral',
-        displayName: 'Devstral 2 (Mistral)',
+        displayName: 'Mistral Large 3 (AWS Bedrock)',
         isActive: provider === 'devstral',
-        models: [{ id: DEVSTRAL_MODEL, label: 'Devstral 2 123B' }],
+        models: [{ id: DEVSTRAL_MODEL, label: 'Mistral Large 3 (25.12)' }],
         region: BEDROCK_REGION,
       },
       {
@@ -80,9 +80,8 @@ providersRouter.post('/switch', (req, res) => {
   const messages: Record<ActiveProvider, string> = {
     'claude-cli': 'Switched to Claude Pro (CLI)',
     'bedrock': `Switched to AWS Bedrock — ${resolvedModel === BEDROCK_OPUS ? 'Claude Opus 4.7' : 'Claude Sonnet 4.6'}`,
-    'devstral': 'Switched to Devstral 2 123B (Mistral AI)',
+    'devstral': 'Switched to Mistral Large 3 (25.12) via AWS Bedrock',
     'kimi': 'Switched to Kimi K2 Instruct via NVIDIA NIM',
-    'gemini-native': 'Switched to Gemini 1.5 Pro (Native SDK)',
   };
 
   res.json({ success: true, activeProvider: provider, activeModel: resolvedModel, message: messages[provider as ActiveProvider] });

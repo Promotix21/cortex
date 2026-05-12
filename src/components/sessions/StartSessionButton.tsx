@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useSessionStore } from '@/stores/session-store';
-import { useNavigationStore } from '@/stores/navigation-store';
 import { api } from '@/lib/api';
 import { Play, X, Terminal, Cloud, ChevronDown, Code2, Zap } from 'lucide-react';
 
@@ -19,7 +18,6 @@ const BEDROCK_MODELS: { id: BedrockModel; label: string }[] = [
 
 export function StartSessionButton({ projectId, projectName }: StartSessionButtonProps) {
   const { spawnSession } = useSessionStore();
-  const setActivity = useNavigationStore(s => s.setActivity);
 
   const [showForm, setShowForm] = useState(false);
   const [sessionName, setSessionName] = useState('');
@@ -44,17 +42,15 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
     setSpawning(true);
     setError('');
     try {
-      if (activeProvider === 'bedrock' || activeProvider === 'devstral' || activeProvider === 'kimi') {
+      const name = sessionName.trim() || `${projectName}-session`;
+      // Always switch provider first so the sidecar reads the right active_provider
+      // when it decides whether to spawn claude CLI or unified-runtime
+      if (activeProvider !== 'claude-cli') {
         await api.switchProvider(activeProvider, activeProvider === 'bedrock' ? bedrockModel : undefined);
-        setActivity('chat');
-        setShowForm(false);
-        setSessionName('');
-      } else {
-        const name = sessionName.trim() || `${projectName}-session`;
-        await spawnSession(projectId, name);
-        setShowForm(false);
-        setSessionName('');
       }
+      await spawnSession(projectId, name);
+      setShowForm(false);
+      setSessionName('');
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -94,7 +90,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
   const providerLabel = activeProvider === 'bedrock'
     ? (bedrockModel.includes('opus') ? 'Bedrock Opus 4.7' : 'Bedrock Sonnet 4.6')
     : activeProvider === 'devstral'
-    ? 'Devstral 2 (Code Analysis)'
+    ? 'Mistral Large 3 (25.12)'
     : activeProvider === 'kimi'
     ? 'Kimi K2.6 (Coding Specialist)'
     : 'Claude Pro (CLI)';
@@ -143,7 +139,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
           <Play size={14} />
           {spawning ? 'Starting…'
             : activeProvider === 'bedrock' ? 'Start with Bedrock'
-            : activeProvider === 'devstral' ? 'Start with Devstral'
+            : activeProvider === 'devstral' ? 'Start with Mistral Large 3'
             : activeProvider === 'kimi' ? 'Start with Kimi'
             : 'Start'}
         </button>
@@ -241,8 +237,8 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
             </div>
             <ProviderMenuOption
               icon={<Code2 size={13} />}
-              label="Devstral 2 — 123B"
-              sublabel="Code analysis · ON_DEMAND"
+              label="Mistral Large 3 (25.12)"
+              sublabel="128k ctx · ON_DEMAND"
               active={activeProvider === 'devstral'}
               onClick={() => { setActiveProvider('devstral'); setProviderMenuOpen(false); }}
             />

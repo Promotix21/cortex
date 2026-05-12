@@ -25,7 +25,17 @@ export class BedrockAdapter implements ProviderAdapter {
   ): AsyncGenerator<AgentEvent> {
     try {
       const history = context.history.map(t => ({ role: t.role, content: [{ text: t.content }] }));
-      const toolConfig = { tools: tools, toolChoice: { auto: {} } };
+      // Bedrock Converse API requires { toolSpec: { name, description, inputSchema: { json: {...} } } }
+      const toolConfig = {
+        tools: tools.map((t: any) => ({
+          toolSpec: {
+            name: t.name,
+            description: t.description,
+            inputSchema: { json: t.inputSchema },
+          }
+        })),
+        toolChoice: { auto: {} }
+      };
       const messages: any[] = [...history, { role: 'user', content: [{ text: prompt }] }];
       
       if (toolResults && toolResults.length > 0) {

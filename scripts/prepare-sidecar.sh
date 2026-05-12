@@ -16,8 +16,8 @@ echo "[prepare-sidecar] Creating clean bundle at $BUNDLE_DIR..."
 rm -rf "$BUNDLE_DIR"
 mkdir -p "$BUNDLE_DIR/dist"
 
-# Copy built JS
-cp "$SIDECAR_SRC/dist/index.js" "$BUNDLE_DIR/dist/"
+# Copy all built JS (including agent/ and other subdirs tsup outputs)
+cp -r "$SIDECAR_SRC/dist/." "$BUNDLE_DIR/dist/"
 
 # Copy package.json for module resolution
 cp "$SIDECAR_SRC/package.json" "$BUNDLE_DIR/"

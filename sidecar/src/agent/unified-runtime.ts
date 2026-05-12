@@ -23,7 +23,11 @@ if (!projectId || !sessionId) {
 }
 
 // 1. Initialize DB & Environment
+// Must call initDb() BEFORE touching AIOrchestrator — the singleton is created at module
+// import time (module-level export), so its initProviders() ran before the DB was open
+// and returned early. Reload here now that the DB is ready.
 initDb();
+AIOrchestrator.getInstance().reloadProviders();
 
 // 2. Initialize Agent Runtime
 const runtime = new AgentRuntime({

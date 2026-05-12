@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSettingsStore } from '@/stores/settings-store';
-import { 
-  Key, Save, Loader2, Zap, Cloud, Sparkles, AlertCircle
+import {
+  Key, Save, Loader2, Zap, Cloud, AlertCircle
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -9,7 +9,6 @@ export function ModelProvidersSettings() {
   const { settings, saveSetting } = useSettingsStore();
   const [keys, setKeys] = useState({
     nvidia_api_key: '',
-    gemini_api_key: '',
     openrouter_api_key: '',
     aws_access_key_id: '',
     aws_secret_access_key: '',
@@ -21,7 +20,6 @@ export function ModelProvidersSettings() {
     if (settings) {
       setKeys({
         nvidia_api_key: settings.nvidia_api_key || '',
-        gemini_api_key: settings.gemini_api_key || '',
         openrouter_api_key: settings.openrouter_api_key || '',
         aws_access_key_id: settings.aws_access_key_id || '',
         aws_secret_access_key: settings.aws_secret_access_key || '',
@@ -67,23 +65,11 @@ export function ModelProvidersSettings() {
           isSaving={saving === 'nvidia_api_key'}
         />
 
-        {/* Gemini */}
-        <ProviderRow 
-          icon={Sparkles} 
-          label="Google Gemini" 
-          description="Native Gemini API integration"
-          value={keys.gemini_api_key}
-          placeholder="AIza..."
-          onChange={(v: string) => setKeys({ ...keys, gemini_api_key: v })}
-          onSave={() => handleSave('gemini_api_key')}
-          isSaving={saving === 'gemini_api_key'}
-        />
-
         {/* AWS Bedrock */}
         <div style={{ padding: '12px 14px', background: 'var(--bg-primary)', borderRadius: 12, border: '1px solid var(--border)' }}>
           <div className="flex items-center" style={{ gap: 10, marginBottom: 12 }}>
             <Cloud size={16} style={{ color: 'var(--text-tertiary)' }} />
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>AWS Bedrock (Claude / Devstral)</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>AWS Bedrock (Claude / Mistral Large 3)</div>
           </div>
           
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

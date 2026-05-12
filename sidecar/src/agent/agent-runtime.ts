@@ -1,5 +1,5 @@
 import { AIOrchestrator, ConversationTurn } from '../orchestrator/index.js';
-import { AgentEvent, ProviderAdapter, AgentContext } from '../orchestrator/adapters/base.js';
+import { AgentEvent, AgentContext } from '../orchestrator/adapters/base.js';
 import { ToolRuntime } from './tool-runtime.js';
 import { TOOLS_LIST } from '../mcp/mcp-server.js';
 import { assembleContext } from '../intelligence/context-injector.js';
@@ -7,7 +7,6 @@ import { getProjectBrain } from '../chat/chat-service.js';
 import { getProjectStructureSummary } from '../intelligence/file-indexer.js';
 import { searchCodebase, formatSearchResults } from '../intelligence/search-engine.js';
 import { getDb } from '../db/index.js';
-import { shadowBus } from '../orchestrator/event-bus.js';
 import { v4 as uuid } from 'uuid';
 
 export interface RuntimeOptions {
@@ -45,8 +44,11 @@ export class AgentRuntime {
     const semanticCodeContext = formatSearchResults(searchResults);
     const brain = getProjectBrain(projectId);
     
-    // 2. Build System Prompt (matches the one in AIOrchestrator for consistency)
-    const systemPrompt = this.buildSystemPrompt(brain, structureSummary, semanticCodeContext, palaceContext);
+    // 2. Build System Prompt
+    const orchestratorForPrompt = AIOrchestrator.getInstance();
+    const { provider: activeProvider } = orchestratorForPrompt.getActiveProvider();
+    const activeAdapter = orchestratorForPrompt.getAdapter(activeProvider) || orchestratorForPrompt.getAdapter('claude-cli')!;
+    const systemPrompt = this.buildSystemPrompt(brain, structureSummary, semanticCodeContext, palaceContext, activeAdapter?.capabilities.supportsFunctionCalling ?? false);
     
     const context: AgentContext = {
       projectId,
@@ -57,51 +59,44 @@ export class AgentRuntime {
 
     // 3. Select Provider Adapter
     const orchestrator = AIOrchestrator.getInstance();
-    // For now we use the active provider from orchestrator. 
-    // In future, the runtime could select the best model for the task.
     const { provider } = orchestrator.getActiveProvider();
     const adapter = orchestrator.getAdapter(provider) || orchestrator.getAdapter('claude-cli')!;
+    const supportsTools = adapter.capabilities.supportsFunctionCalling;
+    const tools = supportsTools ? TOOLS_LIST : [];
 
     let currentPrompt = input;
     let iteration = 0;
-    let toolResults: any[] = [];
+    // toolResults holds ONLY the results from the previous iteration — cleared each cycle
+    // so we never re-send stale results on iteration 3+
+    let prevToolResults: any[] = [];
     let assistantResponse = '';
 
     while (iteration < maxIterations) {
       iteration++;
       let toolCallsFound = false;
+      const iterationResults: any[] = [];
 
-      // Emit iteration start (could be a new event type)
       if (iteration > 1) {
         yield { type: 'reasoning', content: `\n[Iteration ${iteration}/${maxIterations}] Processing results...` };
       }
 
-      for await (const event of adapter.streamCompletion(currentPrompt, context, TOOLS_LIST, toolResults)) {
+      for await (const event of adapter.streamCompletion(currentPrompt, context, tools, prevToolResults)) {
         if (event.type === 'chunk') {
           assistantResponse += event.content;
           yield event;
         } else if (event.type === 'tool_use') {
           toolCallsFound = true;
           yield event;
-          
-          // Execute tool via runtime
           const result = await this.toolRuntime.executeTool(event.id, event.name, event.args);
-          toolResults.push({ callId: event.id, name: event.name, result: result.result, error: result.error });
-          
-          yield { 
-            type: 'tool_result', 
-            toolId: event.id, 
-            result: result.result, 
-            error: result.error 
-          };
+          iterationResults.push({ callId: event.id, name: event.name, result: result.result, error: result.error });
+          yield { type: 'tool_result', toolId: event.id, result: result.result, error: result.error };
         } else {
           yield event;
         }
       }
 
       if (!toolCallsFound) break;
-      
-      // Update context for next iteration
+      prevToolResults = iterationResults;
       currentPrompt = 'Results received. Proceed with the task.';
     }
 
@@ -114,11 +109,12 @@ export class AgentRuntime {
     yield { type: 'done', content: assistantResponse };
   }
 
-  private buildSystemPrompt(brain: any, structure: string, code: string, memory: string): string {
+  private buildSystemPrompt(brain: any, structure: string, code: string, memory: string, supportsTools: boolean): string {
     const parts = [
       'You are Cortex, an autonomous AI Software Engineer.',
-      'You have full access to Cortex workspace tools via the "cortex" gateway tool.',
-      'Use these tools to investigate the codebase, run tests, and manage the project.',
+      ...(supportsTools
+        ? ['You have full access to Cortex workspace tools via the "cortex" gateway tool.', 'Use these tools to investigate the codebase, run tests, and manage the project.']
+        : ['Analyse the codebase context below and answer clearly. You cannot call external tools in this session.']),
       '',
       '## CODEBASE MAP', structure || 'Unknown.',
       '',

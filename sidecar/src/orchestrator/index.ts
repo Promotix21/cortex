@@ -2,7 +2,6 @@ import { assembleContext } from '../intelligence/context-injector.js';
 import { getProjectBrain } from '../chat/chat-service.js';
 import { getDb } from '../db/index.js';
 import { Anthropic } from '@anthropic-ai/sdk';
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { v4 as uuid } from 'uuid';
 import { canSpawnSession } from '../intelligence/budget-guard.js';
@@ -18,16 +17,13 @@ import { TOOLS_LIST, handleToolCall } from '../mcp/mcp-server.js';
 import { ProviderAdapter, AgentContext } from './adapters/base.js';
 import { ClaudeCliAdapter } from './adapters/claude-cli.js';
 import { BedrockAdapter } from './adapters/bedrock.js';
-import { GeminiAdapter } from './adapters/gemini.js';
 import { OpenAICompatibleAdapter } from './adapters/openai-compatible.js';
 
 export const BEDROCK_SONNET = 'us.anthropic.claude-sonnet-4-6';
 export const BEDROCK_OPUS = 'us.anthropic.claude-opus-4-7';
-export const DEVSTRAL_MODEL = 'mistral.devstral-2-123b';
+export const DEVSTRAL_MODEL = 'mistral.mistral-large-3-675b-instruct';
 export const KIMI_MODEL = 'moonshotai/kimi-k2-instruct';
-export const GEMINI_MODEL = 'gemini-1.5-pro-latest';
-
-export type ActiveProvider = 'claude-cli' | 'bedrock' | 'devstral' | 'kimi' | 'gemini-native';
+export type ActiveProvider = 'claude-cli' | 'bedrock' | 'devstral' | 'kimi';
 
 export interface ConversationTurn {
   role: 'user' | 'assistant';
@@ -54,9 +50,7 @@ export interface InteractionOptions {
 export class AIOrchestrator {
   private static instance: AIOrchestrator;
   private anthropic: Anthropic | null = null;
-  private gemini: GoogleGenerativeAI | null = null;
   private openrouterApiKey: string | null = null;
-  private geminiApiKey: string | null = null;
   private nvidiaApiKey: string | null = null;
   private bedrockClient: BedrockRuntimeClient | null = null;
   private activeProvider: ActiveProvider = 'claude-cli';
@@ -79,7 +73,7 @@ export class AIOrchestrator {
     let db: ReturnType<typeof getDb>;
     try { db = getDb(); } catch { return; }
     const settings = db.prepare(
-      "SELECT key, value FROM settings WHERE key IN ('claude_api_key', 'openrouter_api_key', 'gemini_api_key', 'nvidia_api_key', 'active_provider', 'bedrock_model', 'aws_access_key_id', 'aws_secret_access_key', 'aws_region')"
+      "SELECT key, value FROM settings WHERE key IN ('claude_api_key', 'openrouter_api_key', 'nvidia_api_key', 'active_provider', 'bedrock_model', 'aws_access_key_id', 'aws_secret_access_key', 'aws_region')"
     ).all() as any[];
 
     let awsAccessKey: string | undefined;
@@ -92,10 +86,6 @@ export class AIOrchestrator {
       }
       if (s.key === 'openrouter_api_key' && s.value) {
         this.openrouterApiKey = s.value;
-      }
-      if (s.key === 'gemini_api_key' && s.value) {
-        this.geminiApiKey = s.value;
-        this.gemini = new GoogleGenerativeAI(s.value);
       }
       if (s.key === 'nvidia_api_key' && s.value) {
         this.nvidiaApiKey = s.value;
@@ -136,10 +126,6 @@ export class AIOrchestrator {
       this.adapters.set('devstral', new BedrockAdapter(this.bedrockClient, DEVSTRAL_MODEL));
     }
     
-    if (this.gemini) {
-      this.adapters.set('gemini-native', new GeminiAdapter(this.gemini, GEMINI_MODEL));
-    }
-    
     if (this.nvidiaApiKey) {
       this.adapters.set('kimi', new OpenAICompatibleAdapter(
         'kimi', 
@@ -158,6 +144,10 @@ export class AIOrchestrator {
          'anthropic/claude-3.5-sonnet'
        ));
     }
+  }
+
+  reloadProviders() {
+    this.initProviders();
   }
 
   setActiveProvider(provider: ActiveProvider, model?: string) {
@@ -189,7 +179,7 @@ export class AIOrchestrator {
    * Includes Plan → Search → Tool Loop → Reflect.
    */
   async *processInteraction(prompt: string, options: InteractionOptions) {
-    if (!this.anthropic && !this.openrouterApiKey && !this.geminiApiKey && !this.nvidiaApiKey) {
+    if (!this.anthropic && !this.openrouterApiKey && !this.nvidiaApiKey) {
       this.initProviders();
     }
 
@@ -327,7 +317,6 @@ export class AIOrchestrator {
     if (this.activeProvider !== 'claude-cli') return this.activeProvider;
     if (isClaudeLimited) {
       if (this.bedrockClient) return 'bedrock';
-      if (this.geminiApiKey) return 'gemini-native';
       if (this.openrouterApiKey) return 'openrouter';
       return 'claude-cli';
     }
