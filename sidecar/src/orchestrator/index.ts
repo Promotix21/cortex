@@ -22,7 +22,7 @@ import { OpenAICompatibleAdapter } from './adapters/openai-compatible.js';
 export const BEDROCK_SONNET = 'us.anthropic.claude-sonnet-4-6';
 export const BEDROCK_OPUS = 'us.anthropic.claude-opus-4-7';
 export const DEVSTRAL_MODEL = 'mistral.mistral-large-3-675b-instruct';
-export const KIMI_MODEL = 'moonshotai/kimi-k2-instruct';
+export const KIMI_MODEL = 'moonshotai/kimi-k2.6';
 export type ActiveProvider = 'claude-cli' | 'bedrock' | 'devstral' | 'kimi';
 
 export interface ConversationTurn {

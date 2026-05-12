@@ -43,11 +43,9 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
     setError('');
     try {
       const name = sessionName.trim() || `${projectName}-session`;
-      // Always switch provider first so the sidecar reads the right active_provider
-      // when it decides whether to spawn claude CLI or unified-runtime
-      if (activeProvider !== 'claude-cli') {
-        await api.switchProvider(activeProvider, activeProvider === 'bedrock' ? bedrockModel : undefined);
-      }
+      // Always sync provider to DB — sessions.ts reads active_provider to pick the spawn path,
+      // so if the user switched from Kimi back to Claude CLI, we must update the DB too.
+      await api.switchProvider(activeProvider, activeProvider === 'bedrock' ? bedrockModel : undefined);
       await spawnSession(projectId, name);
       setShowForm(false);
       setSessionName('');

@@ -48,13 +48,25 @@ export async function searchCodebase(
     } catch {}
   }
 
-  // 2. Content matching using ripgrep (if available) or fallback
+  // 2. Content matching using ripgrep or grep fallback
   try {
-    const rgQuery = queryTerms.join(' ');
-    const output = execSync(`rg -l --max-count 1 --max-filesize 100K "${rgQuery}" "${projectPath}"`, {
-      encoding: 'utf-8',
-      timeout: 5000
-    });
+    const searchTerm = queryTerms[0]; // use first significant term
+    const safeQuery = searchTerm.replace(/["\\]/g, '\\$&');
+
+    let output: string;
+    try {
+      output = execSync(`rg -l --max-count 1 --max-filesize 100K "${safeQuery}" "${projectPath}"`, {
+        encoding: 'utf-8',
+        timeout: 5000,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+    } catch {
+      // ripgrep not installed — fall back to grep
+      output = execSync(`grep -r -l --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --include="*.py" --include="*.go" --include="*.rs" --include="*.md" -m 1 "${safeQuery}" "${projectPath}" 2>/dev/null || true`, {
+        encoding: 'utf-8',
+        timeout: 5000
+      });
+    }
 
     const lines = output.split('\n').filter(Boolean).slice(0, 15);
     for (const line of lines) {
@@ -71,8 +83,8 @@ export async function searchCodebase(
         });
       } catch {}
     }
-  } catch (err) {
-    // ripgrep failed or not found, fallback to simpler search if needed
+  } catch {
+    // search unavailable — DB filename matches are sufficient
   }
 
   // 3. Rank and limit
