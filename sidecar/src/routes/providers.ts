@@ -102,6 +102,8 @@ providersRouter.get('/kimi/test', async (req, res) => {
   }
 
   try {
+    // NVIDIA NIM's non-streaming endpoint returns 502 for kimi-k2.6 — use stream:true
+    // and just read the first chunk as a health probe.
     const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -112,10 +114,14 @@ providersRouter.get('/kimi/test', async (req, res) => {
         model: KIMI_MODEL,
         messages: [{ role: 'user', content: 'hi' }],
         max_tokens: 5,
+        stream: true,
       })
     });
 
     if (response.ok) {
+      // Drain just the first SSE chunk then close — we only care that the backend is alive
+      const reader = response.body?.getReader();
+      if (reader) { await reader.read(); reader.cancel(); }
       res.json({ ok: true, model: KIMI_MODEL, provider: 'NVIDIA NIM' });
     } else {
       const err = await response.text();
