@@ -2,14 +2,13 @@ import { useState, useEffect } from 'react';
 import { useSessionStore } from '@/stores/session-store';
 import { api } from '@/lib/api';
 import { Play, X, Terminal, Cloud, ChevronDown, Code2, Zap } from 'lucide-react';
-import { StartingContextPanel } from './StartingContextPanel';
 
 interface StartSessionButtonProps {
   projectId: string;
   projectName: string;
 }
 
-type Provider = 'claude-cli' | 'bedrock' | 'devstral' | 'kimi';
+type Provider = 'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi';
 type BedrockModel = 'us.anthropic.claude-sonnet-4-6' | 'us.anthropic.claude-opus-4-7';
 
 const BEDROCK_MODELS: { id: BedrockModel; label: string }[] = [
@@ -21,7 +20,6 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
   const { spawnSession } = useSessionStore();
 
   const [showForm, setShowForm] = useState(false);
-  const [showBriefPanel, setShowBriefPanel] = useState(false);
   const [sessionName, setSessionName] = useState('');
   const [spawning, setSpawning] = useState(false);
   const [error, setError] = useState('');
@@ -40,13 +38,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
     });
   }, [showForm]);
 
-  const handleStart = () => {
-    // Show the brief panel before actually spawning
-    setShowBriefPanel(true);
-  };
-
-  const handleLaunch = async (brief: string) => {
-    setShowBriefPanel(false);
+  const handleStart = async () => {
     setSpawning(true);
     setError('');
     try {
@@ -54,7 +46,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
       // Always sync provider to DB — sessions.ts reads active_provider to pick the spawn path,
       // so if the user switched from Kimi back to Claude CLI, we must update the DB too.
       await api.switchProvider(activeProvider, activeProvider === 'bedrock' ? bedrockModel : undefined);
-      await spawnSession(projectId, name, brief || undefined);
+      await spawnSession(projectId, name, undefined);
       setShowForm(false);
       setSessionName('');
     } catch (err: any) {
@@ -91,6 +83,8 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
     ? { bg: 'rgba(16, 185, 129, 0.12)', border: 'rgba(16, 185, 129, 0.3)', text: '#34d399' }
     : activeProvider === 'kimi'
     ? { bg: 'rgba(59, 130, 246, 0.12)', border: 'rgba(59, 130, 246, 0.3)', text: '#60a5fa' }
+    : activeProvider === 'antigravity-cli'
+    ? { bg: 'rgba(14, 165, 233, 0.12)', border: 'rgba(14, 165, 233, 0.3)', text: '#38bdf8' }
     : { bg: 'rgba(139, 92, 246, 0.12)', border: 'rgba(139, 92, 246, 0.3)', text: '#a78bfa' };
 
   const providerLabel = activeProvider === 'bedrock'
@@ -99,13 +93,15 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
     ? 'Mistral Large 3 (25.12)'
     : activeProvider === 'kimi'
     ? 'Kimi K2.6 (Coding Specialist)'
+    : activeProvider === 'antigravity-cli'
+    ? 'Antigravity (CLI)'
     : 'Claude Pro (CLI)';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {/* Row 1: session name + start + cancel */}
       <div className="flex items-center" style={{ gap: 10 }}>
-        {activeProvider === 'claude-cli' && (
+        {(activeProvider === 'claude-cli' || activeProvider === 'antigravity-cli') && (
           <input
             type="text"
             value={sessionName}
@@ -147,6 +143,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
             : activeProvider === 'bedrock' ? 'Start with Bedrock'
             : activeProvider === 'devstral' ? 'Start with Mistral Large 3'
             : activeProvider === 'kimi' ? 'Start with Kimi'
+            : activeProvider === 'antigravity-cli' ? 'Start with Antigravity'
             : 'Start'}
         </button>
 
@@ -175,7 +172,7 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
             cursor: 'pointer',
           }}
         >
-          {activeProvider === 'bedrock' ? <Cloud size={12} /> : activeProvider === 'devstral' ? <Code2 size={12} /> : activeProvider === 'kimi' ? <Zap size={12} /> : <Terminal size={12} />}
+          {activeProvider === 'bedrock' ? <Cloud size={12} /> : activeProvider === 'devstral' ? <Code2 size={12} /> : activeProvider === 'kimi' ? <Zap size={12} /> : activeProvider === 'antigravity-cli' ? <Terminal size={12} /> : <Terminal size={12} />}
           {providerLabel}
           <ChevronDown size={11} />
         </button>
@@ -202,6 +199,13 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
               sublabel="PTY terminal session"
               active={activeProvider === 'claude-cli'}
               onClick={() => { setActiveProvider('claude-cli'); setProviderMenuOpen(false); }}
+            />
+            <ProviderMenuOption
+              icon={<Terminal size={13} />}
+              label="Antigravity (agy)"
+              sublabel="Google Gemini 3.5 · agy -p"
+              active={activeProvider === 'antigravity-cli'}
+              onClick={() => { setActiveProvider('antigravity-cli'); setProviderMenuOpen(false); }}
             />
 
             <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
@@ -253,14 +257,6 @@ export function StartSessionButton({ projectId, projectName }: StartSessionButto
       </div>
 
       {error && <span style={{ fontSize: 13, color: 'var(--error)' }}>{error}</span>}
-
-      {showBriefPanel && (
-        <StartingContextPanel
-          projectId={projectId}
-          onLaunch={handleLaunch}
-          onCancel={() => setShowBriefPanel(false)}
-        />
-      )}
     </div>
   );
 }

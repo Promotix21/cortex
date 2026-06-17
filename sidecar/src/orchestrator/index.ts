@@ -1,5 +1,3 @@
-import { assembleContext } from '../intelligence/context-injector.js';
-import { getProjectBrain } from '../chat/chat-service.js';
 import { getDb } from '../db/index.js';
 import { Anthropic } from '@anthropic-ai/sdk';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
@@ -7,15 +5,12 @@ import { v4 as uuid } from 'uuid';
 import { canSpawnSession } from '../intelligence/budget-guard.js';
 import { shadowBus } from './event-bus.js';
 import { analyzePrompt, buildReflection } from './plan.js';
-import { computeImpactForFiles } from '../intelligence/impact-graph.js';
-import { searchCodebase, formatSearchResults } from '../intelligence/search-engine.js';
-import { getProjectStructureSummary } from '../intelligence/file-indexer.js';
-import { getMasterpieceContext } from '../intelligence/masterpiece-context.js';
 import { TOOLS_LIST, handleToolCall } from '../mcp/mcp-server.js';
 
 // Adapters
 import { ProviderAdapter, AgentContext } from './adapters/base.js';
 import { ClaudeCliAdapter } from './adapters/claude-cli.js';
+import { AntigravityCliAdapter } from './adapters/antigravity-cli.js';
 import { BedrockAdapter } from './adapters/bedrock.js';
 import { OpenAICompatibleAdapter } from './adapters/openai-compatible.js';
 
@@ -23,7 +18,7 @@ export const BEDROCK_SONNET = 'us.anthropic.claude-sonnet-4-6';
 export const BEDROCK_OPUS = 'us.anthropic.claude-opus-4-7';
 export const DEVSTRAL_MODEL = 'mistral.mistral-large-3-675b-instruct';
 export const KIMI_MODEL = 'moonshotai/kimi-k2.6';
-export type ActiveProvider = 'claude-cli' | 'bedrock' | 'devstral' | 'kimi';
+export type ActiveProvider = 'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi';
 
 export interface ConversationTurn {
   role: 'user' | 'assistant';
@@ -120,6 +115,7 @@ export class AIOrchestrator {
     // Re-initialize adapters
     this.adapters.clear();
     this.adapters.set('claude-cli', new ClaudeCliAdapter());
+    this.adapters.set('antigravity-cli', new AntigravityCliAdapter());
     
     if (this.bedrockClient) {
       this.adapters.set('bedrock', new BedrockAdapter(this.bedrockClient, this.bedrockModel));
@@ -192,25 +188,7 @@ export class AIOrchestrator {
     const plan = analyzePrompt(prompt, runId);
     shadowBus.emitEvent({ ...baseEvent, type: 'plan', payload: plan });
 
-    if (plan.writeIntent && plan.mentionedFiles.length > 0) {
-      try {
-        const impact = computeImpactForFiles(options.projectId, plan.mentionedFiles);
-        shadowBus.emitEvent({ ...baseEvent, type: 'impact', payload: impact });
-      } catch (err: any) {
-        console.warn('[orchestrator] impact graph failed:', err.message);
-      }
-    }
-
-    // 2. Context Builder (Semantic Retrieval)
-    const { content: palaceContext } = assembleContext(options.projectId);
-    const structureSummary = getProjectStructureSummary(options.projectId);
-    const project = db.prepare('SELECT path FROM projects WHERE id = ?').get(options.projectId) as any;
-    const searchResults = await searchCodebase(options.projectId, project?.path || '', prompt);
-    const semanticCodeContext = formatSearchResults(searchResults);
-    
-    shadowBus.emitEvent({ ...baseEvent, type: 'tool', payload: { name: 'semantic-search', status: 'ok', matches: searchResults.length } });
-
-    // 3. Policy Check
+    // 2. Policy Check
     const policyResult = this.checkPolicy(prompt, options.projectId);
     if (policyResult.status === 'restrict') {
       shadowBus.emitEvent({ ...baseEvent, type: 'run:end', payload: { outcome: 'aborted' } });
@@ -218,15 +196,14 @@ export class AIOrchestrator {
       return;
     }
 
-    // 4. Budget + Route selection
+    // 3. Budget + Route selection
     const budget = canSpawnSession();
     const isClaudeLimited = !budget.allowed;
     const route = this.pickRoute(isClaudeLimited, !!options.useCLI);
     shadowBus.emitEvent({ ...baseEvent, type: 'tool', payload: { name: 'route', status: 'ok', route } });
 
-    // 5. System Prompt
-    const brain = getProjectBrain(options.projectId);
-    const systemPrompt = this.buildAgenticPrompt(brain, structureSummary, semanticCodeContext, palaceContext);
+    // 4. System Prompt
+    const systemPrompt = this.buildAgenticPrompt();
 
     const adapter = this.adapters.get(route) || this.adapters.get('claude-cli')!;
     
@@ -295,22 +272,13 @@ export class AIOrchestrator {
     shadowBus.emitEvent({ ...baseEvent, type: 'run:end', payload: { outcome } });
   }
 
-  private buildAgenticPrompt(brain: any, structure: string, code: string, memory: string): string {
-    const db = getDb();
-    const masterpieceSetting = db.prepare("SELECT value FROM settings WHERE key = 'masterpiece_mode'").get() as any;
-    const parts = [
-      'You are Cortex, an autonomous AI Software Engineer. You are at par with Cursor and better than GitHub Copilot.',
-      'You have full access to Cortex workspace tools. Use them to investigate, test, and manage the project.',
-      '',
-      '## CODEBASE MAP', structure || 'Unknown.',
-      '',
-      '## RELEVANT SNIPPETS', code || 'None.',
-      '',
-      '## TEMPORAL MEMORY', memory || 'None.',
-    ];
-    if (brain?.conventions) parts.push('', '## CONVENTIONS', brain.conventions);
-    if (masterpieceSetting?.value === 'true') parts.push('\n' + getMasterpieceContext());
-    return parts.join('\n');
+  private buildAgenticPrompt(): string {
+    // No brain/memory/codebase-map injection — the model investigates the project
+    // directly via the Cortex MCP gateway tools when it needs context.
+    return [
+      'You are Cortex, an autonomous AI Software Engineer.',
+      'You have access to Cortex workspace tools. Use them to investigate, test, and manage the project.',
+    ].join('\n');
   }
 
   private pickRoute(isClaudeLimited: boolean, useCLI: boolean): string {

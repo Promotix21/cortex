@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { spawn } from 'child_process';
 import { v4 as uuid } from 'uuid';
 import { shadowBus, type ShadowEvent } from '../orchestrator/event-bus.js';
-import { computeImpactForFiles, getDependents } from '../intelligence/impact-graph.js';
 
 export const shadowRouter: ReturnType<typeof Router> = Router();
 
@@ -48,42 +47,6 @@ shadowRouter.get('/recent', (req, res) => {
   const sinceTs = req.query.since ? Number(req.query.since) : undefined;
   const events = shadowBus.getRecent(sinceTs, projectId);
   res.json({ events, serverTs: Date.now() });
-});
-
-// GET /api/shadow/impact?projectId=...&file=... — dependents of a file
-shadowRouter.get('/impact', (req, res) => {
-  const projectId = req.query.projectId as string | undefined;
-  const file = req.query.file as string | undefined;
-  if (!projectId || !file) {
-    res.status(400).json({ error: 'projectId and file are required' });
-    return;
-  }
-
-  const [result] = computeImpactForFiles(projectId, [file]);
-  res.json({ result });
-});
-
-// POST /api/shadow/impact/batch — batch query: { projectId, files: [...] }
-shadowRouter.post('/impact/batch', (req, res) => {
-  const { projectId, files } = req.body || {};
-  if (!projectId || !Array.isArray(files)) {
-    res.status(400).json({ error: 'projectId and files[] are required' });
-    return;
-  }
-  const results = computeImpactForFiles(projectId, files);
-  res.json({ results });
-});
-
-// GET /api/shadow/dependents?projectId=...&target=... — exact absolute-path match
-shadowRouter.get('/dependents', (req, res) => {
-  const projectId = req.query.projectId as string | undefined;
-  const target = req.query.target as string | undefined;
-  if (!projectId || !target) {
-    res.status(400).json({ error: 'projectId and target are required' });
-    return;
-  }
-  const dependents = getDependents(projectId, target);
-  res.json({ target, dependents, count: dependents.length });
 });
 
 export interface TestExecResult {

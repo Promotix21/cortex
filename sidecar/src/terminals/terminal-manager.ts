@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/index.js';
 import { shellExists } from '../utils/binaries.js';
+import { getActiveAccountDir } from '../sessions/claude-accounts.js';
 
 export type TerminalType = 'shell' | 'ai_session' | 'dev_server' | 'git';
 export type TerminalStatus = 'running' | 'stopped' | 'error';
@@ -87,6 +88,9 @@ export class TerminalManager extends EventEmitter {
         LANG: process.env.LANG || 'en_US.UTF-8',
         LC_ALL: process.env.LC_ALL || '',
         HOME: process.env.HOME || process.env.USERPROFILE || '',
+        // Claude account switcher: point Claude Code at the selected account's
+        // config dir (its own ~/.claude / ~/.claude-<name>/.claude credentials).
+        CLAUDE_CONFIG_DIR: getActiveAccountDir(),
         CORTEX_TERMINAL_ID: id,
         CORTEX_PROJECT_ID: projectId,
       },

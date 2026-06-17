@@ -192,6 +192,8 @@ export const api = {
     request<{ handoff: string | null }>(`/api/sessions/${sessionId}/handoff`),
   generateHandoff: (sessionId: string) =>
     request<{ written: boolean; path: string }>(`/api/sessions/${sessionId}/handoff`, { method: 'POST' }),
+  getContextStats: (sessionId: string) =>
+    request<{ tokensUsed: number; maxTokens: number; turns: number; provider: string }>(`/api/sessions/${sessionId}/context-stats`),
 
   // ── Terminals ─────────────────────────────────────────────
   getTerminals: (projectId?: string) =>
@@ -448,6 +450,8 @@ export const api = {
     }),
   checkClaudeStatus: () =>
     request<{ installed: boolean; authenticated: boolean; version: string | null }>('/api/settings/claude-status'),
+  checkAntigravityStatus: () =>
+    request<{ installed: boolean; authenticated: boolean; version: string | null }>('/api/settings/antigravity-status'),
   validateApiKey: (apiKey: string) =>
     request<{ valid: boolean; error?: string }>('/api/settings/validate-key', {
       method: 'POST',
@@ -483,6 +487,15 @@ export const api = {
       startedAt: string | null;
       finishedAt: string | null;
     }>('/api/intelligence/backfill/status'),
+  getClaudeUsage: () =>
+    request<{
+      planName: string;
+      fiveHour: number | null;
+      sevenDay: number | null;
+      fiveHourResetAt: string | null;
+      sevenDayResetAt: string | null;
+      updatedAt: string;
+    }>('/api/intelligence/usage'),
 
   // ── Vault ────────────────────────────────────────────────
   vaultStatus: () =>
@@ -601,7 +614,7 @@ export const api = {
     }>('/api/providers/status')
       .catch(() => ({ activeProvider: 'claude-cli' as const, activeModel: '', providers: [] })),
 
-  switchProvider: (provider: 'claude-cli' | 'bedrock' | 'devstral' | 'kimi', model?: string) =>
+  switchProvider: (provider: 'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi', model?: string) =>
     request<{ success: boolean; activeProvider: string; activeModel: string; message: string }>(
       '/api/providers/switch',
       { method: 'POST', body: JSON.stringify({ provider, model }) },
@@ -611,4 +624,18 @@ export const api = {
     request<{ ok: boolean; region?: string; model?: string; error?: string; name?: string }>(
       '/api/providers/bedrock/test',
     ).catch(err => ({ ok: false, error: err.message })),
+
+  // ── Claude accounts ──────────────────────────────────────
+  getAccounts: () =>
+    request<{
+      accounts: Array<{ configDir: string; label: string; isDefault: boolean; hasCredentials: boolean; isActive: boolean }>;
+      activeDir: string;
+    }>('/api/accounts')
+      .catch(() => ({ accounts: [], activeDir: '' })),
+
+  switchAccount: (configDir: string) =>
+    request<{ success: boolean; activeDir: string; label: string }>(
+      '/api/accounts/switch',
+      { method: 'POST', body: JSON.stringify({ configDir }) },
+    ),
 };

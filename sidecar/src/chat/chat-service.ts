@@ -2,7 +2,6 @@ import { spawn } from 'child_process';
 import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/index.js';
 import { findClaudeBinary } from '../utils/binaries.js';
-import { getMasterpieceContext } from '../intelligence/masterpiece-context.js';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -11,50 +10,16 @@ export interface ChatMessage {
   id: string;
 }
 
-export interface ProjectBrain {
-  summary: string;
-  architectureNotes: string;
-  knownIssues: string;
-  decisions: string;
-  conventions: string;
-  dependenciesNotes: string;
-}
-
 /**
- * Build system prompt from project brain
+ * Build a minimal system prompt. Cortex no longer injects any project "brain" /
+ * memory context — Claude Code manages its own context, and the project's own
+ * docs + git history are the source of truth.
  */
-function buildSystemPrompt(projectName: string, brain: ProjectBrain | null): string {
-  // Check if masterpiece mode is enabled
-  let masterpieceEnabled = false;
-  try {
-    const db = getDb();
-    const masterpieceSetting = db.prepare(
-      "SELECT value FROM settings WHERE key = 'masterpiece_mode'"
-    ).get() as { value: string } | undefined;
-    masterpieceEnabled = masterpieceSetting?.value === 'true';
-  } catch {
-    // settings table may not exist yet
-  }
-
-  const parts: string[] = [
+function buildSystemPrompt(projectName: string): string {
+  return [
     `You are an AI assistant embedded in Cortex, helping with the project "${projectName}".`,
     'Be concise, technical, and direct. Reference specific files and code when possible.',
-  ];
-
-  if (masterpieceEnabled) {
-    parts.push('\n' + getMasterpieceContext());
-  }
-
-  if (brain) {
-    if (brain.summary) parts.push(`\n## Project Summary\n${brain.summary}`);
-    if (brain.architectureNotes) parts.push(`\n## Architecture\n${brain.architectureNotes}`);
-    if (brain.conventions) parts.push(`\n## Conventions\n${brain.conventions}`);
-    if (brain.knownIssues) parts.push(`\n## Known Issues\n${brain.knownIssues}`);
-    if (brain.decisions) parts.push(`\n## Key Decisions\n${brain.decisions}`);
-    if (brain.dependenciesNotes) parts.push(`\n## Dependencies\n${brain.dependenciesNotes}`);
-  }
-
-  return parts.join('\n');
+  ].join('\n');
 }
 
 /**
@@ -92,61 +57,6 @@ function saveHistory(projectId: string, history: ChatMessage[]): void {
 }
 
 /**
- * Get project brain fields
- */
-export function getProjectBrain(projectId: string): ProjectBrain | null {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM project_brain WHERE project_id = ?').get(projectId) as any;
-  if (!row) return null;
-
-  return {
-    summary: row.summary || '',
-    architectureNotes: row.architecture_notes || '',
-    knownIssues: row.known_issues || '',
-    decisions: row.decisions || '',
-    conventions: row.conventions || '',
-    dependenciesNotes: row.dependencies_notes || '',
-  };
-}
-
-/**
- * Update project brain fields
- */
-export function updateProjectBrain(projectId: string, fields: Partial<ProjectBrain>): void {
-  const db = getDb();
-  const existing = db.prepare('SELECT id FROM project_brain WHERE project_id = ?').get(projectId) as any;
-
-  if (!existing) {
-    db.prepare(`
-      INSERT INTO project_brain (id, project_id, summary, architecture_notes, known_issues, decisions, conventions, dependencies_notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      uuid(), projectId,
-      fields.summary ?? '', fields.architectureNotes ?? '',
-      fields.knownIssues ?? '', fields.decisions ?? '',
-      fields.conventions ?? '', fields.dependenciesNotes ?? ''
-    );
-  } else {
-    const sets: string[] = [];
-    const params: any[] = [];
-
-    if (fields.summary !== undefined) { sets.push('summary = ?'); params.push(fields.summary); }
-    if (fields.architectureNotes !== undefined) { sets.push('architecture_notes = ?'); params.push(fields.architectureNotes); }
-    if (fields.knownIssues !== undefined) { sets.push('known_issues = ?'); params.push(fields.knownIssues); }
-    if (fields.decisions !== undefined) { sets.push('decisions = ?'); params.push(fields.decisions); }
-    if (fields.conventions !== undefined) { sets.push('conventions = ?'); params.push(fields.conventions); }
-    if (fields.dependenciesNotes !== undefined) { sets.push('dependencies_notes = ?'); params.push(fields.dependenciesNotes); }
-
-    if (sets.length > 0) {
-      sets.push('updated_at = ?');
-      params.push(new Date().toISOString());
-      params.push(projectId);
-      db.prepare(`UPDATE project_brain SET ${sets.join(', ')} WHERE project_id = ?`).run(...params);
-    }
-  }
-}
-
-/**
  * Get chat history for a project
  */
 export function getChatHistory(projectId: string): ChatMessage[] {
@@ -171,8 +81,7 @@ export async function* sendMessage(
   projectName: string,
   userMessage: string,
 ): AsyncGenerator<{ type: 'chunk' | 'done' | 'error'; content: string }> {
-  const brain = getProjectBrain(projectId);
-  const systemPrompt = buildSystemPrompt(projectName, brain);
+  const systemPrompt = buildSystemPrompt(projectName);
   const session = getOrCreateSession(projectId);
 
   // Add user message to history

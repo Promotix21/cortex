@@ -3,9 +3,7 @@ import { getDb } from '../db/index.js';
 import { getSessionManager } from '../sessions/session-manager.js';
 import { getTerminalManager } from '../terminals/terminal-manager.js';
 import { captureSnapshot, getResumeDiff, getLatestSnapshot } from '../sessions/snapshot.js';
-import { injectContext, assembleContext } from '../intelligence/context-injector.js';
 import { importClaudeSessions, importAllClaudeSessions } from '../intelligence/claude-session-importer.js';
-import { generateHandoff, getHandoff } from '../intelligence/handoff-generator.js';
 import { canSpawnSession } from '../intelligence/budget-guard.js';
 import { resolveClaudeSessionId, projectPathToSlug, listClaudeSessionFiles } from '../sessions/claude-session-resolver.js';
 import { v4 as uuid } from 'uuid';
@@ -295,6 +293,34 @@ sessionsRouter.get('/:id/todos', (req, res) => {
   res.json({ todos, source: todos.length > 0 ? 'regex' : 'empty' });
 });
 
+// GET /api/sessions/:id/context-stats — token usage estimate for the context meter
+sessionsRouter.get('/:id/context-stats', (req, res) => {
+  const db = getDb();
+  const sessionId = req.params.id;
+
+  // Sum char lengths of prompts + responses stored in session_history
+  const row = db.prepare(`
+    SELECT
+      COALESCE(SUM(LENGTH(prompt_text) + COALESCE(LENGTH(response_summary), 0)), 0) AS total_chars,
+      COUNT(*) AS turns
+    FROM session_history WHERE session_id = ?
+  `).get(sessionId) as { total_chars: number; turns: number } | undefined;
+
+  const tokensUsed = Math.round((row?.total_chars ?? 0) / 4);
+
+  // Max context by active provider
+  const providerRow = db.prepare("SELECT value FROM settings WHERE key = 'active_provider'").get() as any;
+  const provider = providerRow?.value ?? 'claude-cli';
+  const modelRow = db.prepare("SELECT value FROM settings WHERE key = 'bedrock_model'").get() as any;
+  const model = modelRow?.value ?? '';
+
+  let maxTokens = 200000;
+  if (model.includes('mistral')) maxTokens = 128000;
+  else if (provider === 'kimi') maxTokens = 131000;
+
+  res.json({ tokensUsed, maxTokens, turns: row?.turns ?? 0, provider });
+});
+
 // GET /api/sessions/:id — single session
 sessionsRouter.get('/:id', (req, res) => {
   const mgr = getSessionManager();
@@ -348,14 +374,18 @@ sessionsRouter.post('/:id/resume', async (req, res) => {
     return;
   }
 
-  // Inject fresh context file (CLAUDE.md etc.) — Claude --resume reads it automatically
-  try { injectContext(oldSession.project_id, project.path); } catch { /* */ }
-
   // Spawn terminal + session — always resolve to a SPECIFIC Claude session ID.
   // Never fall back to bare `claude --resume` — that opens Claude's interactive
   // picker which lists sessions from ALL projects globally (Claude CLI behavior,
   // not scoped by cwd). We scan ~/.claude/projects/<slug>/ to find a match.
   const tmgr = getTerminalManager();
+  
+  let activeProvider = 'claude-cli';
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'active_provider'").get() as any;
+    if (row?.value) activeProvider = row.value;
+  } catch { /* use default */ }
+
   let claudeSessionId: string | null = oldSession.claude_session_id;
   if (!claudeSessionId) {
     claudeSessionId = resolveClaudeSessionId({
@@ -377,7 +407,14 @@ sessionsRouter.post('/:id/resume', async (req, res) => {
     return;
   }
   const colorEnv = 'FORCE_COLOR=3 COLORTERM=truecolor TERM=xterm-256color';
-  const resumeCmd = `${colorEnv} claude --resume ${claudeSessionId}`;
+  
+  let resumeCmd = '';
+  if (activeProvider === 'antigravity-cli') {
+    resumeCmd = `${colorEnv} agy`;
+  } else {
+    resumeCmd = `${colorEnv} claude --resume ${claudeSessionId}`;
+  }
+  
   const baseName = oldSession.name.replace(/\s*\(resumed\)\s*$/i, '').trim();
   const resumedName = `${baseName} (resumed)`;
   const terminal = tmgr.spawn(oldSession.project_id, resumedName, project.path, 'ai_session', 120, 40, resumeCmd);
@@ -443,18 +480,6 @@ sessionsRouter.post('/', async (req, res) => {
     // Non-fatal
   }
 
-  // Inject Cortex intelligence context before spawn
-  let contextInjected = false;
-  try {
-    const ctx = await injectContext(project_id, project.path);
-    contextInjected = ctx.written;
-    if (ctx.written) {
-      console.log(`[sessions] Injected context for ${project.name}: ~${ctx.tokenCount} tokens`);
-    }
-  } catch {
-    // Non-fatal — session can still run without context
-  }
-
   // Update project last_opened
   db.prepare('UPDATE projects SET last_opened = ? WHERE id = ?')
     .run(new Date().toISOString(), project_id);
@@ -475,6 +500,8 @@ sessionsRouter.post('/', async (req, res) => {
   let spawnCmd = '';
   if (activeProvider === 'claude-cli') {
     spawnCmd = `${colorEnv} claude --name "${safeName}"`;
+  } else if (activeProvider === 'antigravity-cli') {
+    spawnCmd = `${colorEnv} agy`;
   } else {
     // Spawn our unified agent runtime — must use absolute path because the terminal
     // cwd is the user's project directory, not the sidecar bundle directory.
@@ -571,20 +598,15 @@ sessionsRouter.post('/', async (req, res) => {
     }
   }, 8000);
 
-  // AUTO-INJECT context as Claude's FIRST prompt after it boots (Claude CLI only)
-  // For unified runtime, context is injected at the system-prompt level.
-  if (activeProvider === 'claude-cli' && contextInjected) {
-    const { content: contextContent } = assembleContext(project_id);
-    if (contextContent) {
-      setTimeout(() => {
-        const briefHeader = brief?.trim()
-          ? `${brief.trim()}\n\n---\n\n`
-          : '';
-        const firstPrompt = `${briefHeader}Read and internalize this project context from Cortex (our AI workspace). Use it to inform all your responses in this session. Do NOT summarize it back to me — just acknowledge briefly and wait for my actual task.\n\n${contextContent}`;
-        tmgr.write(terminal.id, firstPrompt + '\r');
-        console.log(`[sessions] Auto-injected context${brief ? ' + session brief' : ''} into ${session.id} (~${firstPrompt.length} chars)`);
-      }, 5000);
-    }
+  // Optional user-authored launch brief only — Cortex no longer auto-injects any
+  // project "brain"/memory context. If the user typed a brief, send it as the first
+  // prompt; otherwise the session starts clean.
+  if (brief?.trim()) {
+    const delay = activeProvider === 'claude-cli' ? 5000 : 3000;
+    setTimeout(() => {
+      tmgr.write(terminal.id, brief.trim() + '\r');
+      console.log(`[sessions] Sent launch brief into ${session.id} (~${brief.trim().length} chars)`);
+    }, delay);
   }
 
   res.status(201).json({
@@ -647,15 +669,6 @@ sessionsRouter.post('/:id/stop', async (req, res) => {
     tmgr.kill(session.terminalId);
   }
 
-  // Generate handoff document after stopping
-  if (success && project) {
-    try {
-      await generateHandoff(session.id, session.projectId, project.path);
-    } catch {
-      // Non-fatal
-    }
-  }
-
   res.json({ success });
 });
 
@@ -708,46 +721,6 @@ sessionsRouter.get('/:id/resume-diff', async (req, res) => {
 
   const diff = await getResumeDiff(session.projectId, project.path);
   res.json({ diff });
-});
-
-// GET /api/sessions/:id/handoff — get handoff document for session's project
-sessionsRouter.get('/:id/handoff', async (req, res) => {
-  const mgr = getSessionManager();
-  const session = mgr.getSessionInfo(req.params.id);
-  if (!session) {
-    res.status(404).json({ error: 'Session not found' });
-    return;
-  }
-
-  const db = getDb();
-  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(session.projectId) as any;
-  if (!project) {
-    res.status(404).json({ error: 'Project not found' });
-    return;
-  }
-
-  const content = await getHandoff(project.path);
-  res.json({ handoff: content });
-});
-
-// POST /api/sessions/:id/handoff — generate handoff now
-sessionsRouter.post('/:id/handoff', async (req, res) => {
-  const mgr = getSessionManager();
-  const session = mgr.getSessionInfo(req.params.id);
-  if (!session) {
-    res.status(404).json({ error: 'Session not found' });
-    return;
-  }
-
-  const db = getDb();
-  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(session.projectId) as any;
-  if (!project) {
-    res.status(404).json({ error: 'Project not found' });
-    return;
-  }
-
-  const result = await generateHandoff(session.id, session.projectId, project.path);
-  res.json(result);
 });
 
 // Snapshot routes

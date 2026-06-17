@@ -3,7 +3,7 @@ import { api } from '@/lib/api';
 import { useNavigationStore } from '@/stores/navigation-store';
 import { useSessionStore } from '@/stores/session-store';
 import { XTerminal } from '@/components/terminal/XTerminal';
-import { ArrowLeft, Square, Zap, Clock, MessageSquare, FileText, CheckCircle, FolderInput, ListTodo, ChevronRight, ChevronLeft, Circle, CheckCircle2, Loader2, Wrench, Send } from 'lucide-react';
+import { ArrowLeft, Square, Zap, Clock, MessageSquare, FileText, CheckCircle, FolderInput, ListTodo, ChevronRight, ChevronLeft, Circle, CheckCircle2, Loader2, Wrench, Send, AlertTriangle } from 'lucide-react';
 
 interface SessionTerminalProps {
   sessionId: string;
@@ -217,6 +217,7 @@ export function SessionTerminal({ sessionId }: SessionTerminalProps) {
             open={todosPanelOpen}
             onToggle={() => setTodosPanelOpen(o => !o)}
             terminalId={terminalId}
+            sessionId={sessionId}
           />
         </div>
       ) : isRunning ? (
@@ -246,8 +247,8 @@ interface Todo {
 }
 
 function RightRail({
-  todos, open, onToggle, terminalId,
-}: { todos: Todo[]; open: boolean; onToggle: () => void; terminalId: string }) {
+  todos, open, onToggle, terminalId, sessionId,
+}: { todos: Todo[]; open: boolean; onToggle: () => void; terminalId: string; sessionId: string }) {
   return (
     <div
       className="flex shrink-0"
@@ -297,16 +298,137 @@ function RightRail({
 
       {open && (
         <div className="flex-1 flex flex-col" style={{ minHeight: 0 }}>
-          {/* Tasks (top, ~60%) */}
-          <div style={{ flex: '1 1 60%', overflow: 'auto', borderBottom: '1px solid var(--border)' }}>
+          {/* Usage Stats (top, small) */}
+          <div style={{ flex: '0 0 auto', borderBottom: '1px solid var(--border)' }}>
+            <UsageHudPanel sessionId={sessionId} />
+          </div>
+          {/* Tasks (middle, ~50%) */}
+          <div style={{ flex: '1 1 50%', overflow: 'auto', borderBottom: '1px solid var(--border)' }}>
             <TodosList todos={todos} />
           </div>
           {/* MCP tools (bottom, ~40%) */}
-          <div style={{ flex: '1 1 40%', minHeight: 160, overflow: 'auto' }}>
+          <div style={{ flex: '0 1 40%', minHeight: 160, overflow: 'auto' }}>
             <McpToolsPanel terminalId={terminalId} />
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function UsageHudPanel({ sessionId }: { sessionId: string }) {
+  const [usage, setUsage] = useState<any>(null);
+  const [ctx, setCtx] = useState<{ tokensUsed: number; maxTokens: number; turns: number } | null>(null);
+  const [provider, setProvider] = useState<string>('claude-cli');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    api.getProviderStatus().then(s => { if (!cancelled) setProvider(s.activeProvider); }).catch(() => {});
+
+    const fetchAll = () => {
+      api.getClaudeUsage()
+        .then(data => { if (!cancelled) setUsage(data); })
+        .catch(() => {});
+      api.getContextStats(sessionId)
+        .then(data => { if (!cancelled) setCtx(data); })
+        .catch(() => {});
+    };
+
+    fetchAll();
+    const interval = setInterval(fetchAll, 30000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [sessionId]);
+
+  if (provider === 'antigravity-cli') return null;
+
+  const getUsageColor = (val: number) => {
+    if (val > 80) return 'var(--error)';
+    if (val > 50) return 'var(--warning)';
+    return 'var(--success)';
+  };
+
+  const ctxPct = ctx ? Math.min(100, Math.round((ctx.tokensUsed / ctx.maxTokens) * 100)) : 0;
+  const ctxLabel = ctx
+    ? `${ctx.tokensUsed >= 1000 ? (ctx.tokensUsed / 1000).toFixed(1) + 'k' : ctx.tokensUsed} / ${ctx.maxTokens / 1000}k`
+    : null;
+
+  return (
+    <div style={{ padding: '10px 12px' }}>
+      <div className="flex items-center" style={{ gap: 6, marginBottom: 8 }}>
+        <Zap size={11} style={{ color: 'var(--accent)' }} />
+        <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-tertiary)', flex: 1 }}>
+          {usage?.planName ? `Claude ${usage.planName}` : 'Usage'}
+        </span>
+        {usage?.updatedAt && (
+          <span style={{ fontSize: 9, color: 'var(--text-tertiary)' }}>
+            {new Date(usage.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-col" style={{ gap: 8 }}>
+        {/* Context window meter — always shown, even without rate-limit data */}
+        {ctx !== null && (
+          <div>
+            <div className="flex justify-between" style={{ fontSize: 10, marginBottom: 4 }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Context</span>
+              <span style={{ fontWeight: 600, color: getUsageColor(ctxPct) }}>{ctxLabel}</span>
+            </div>
+            <div className="rounded-full overflow-hidden" style={{ height: 4, background: 'var(--bg-hover)' }}>
+              <div style={{ height: '100%', width: `${ctxPct}%`, background: getUsageColor(ctxPct), transition: 'width 0.5s ease' }} />
+            </div>
+            {ctx.turns > 0 && (
+              <div style={{ fontSize: 9, color: 'var(--text-tertiary)', marginTop: 3 }}>
+                {ctx.turns} {ctx.turns === 1 ? 'turn' : 'turns'} · ~est
+              </div>
+            )}
+          </div>
+        )}
+
+        {usage?.apiUnavailable === true ? (
+          <div className="flex items-center" style={{ gap: 5, fontSize: 9, color: 'var(--text-tertiary)' }}>
+            <AlertTriangle size={9} style={{ color: 'var(--warning)' }} />
+            <span>Rate-limit data unavailable</span>
+          </div>
+        ) : usage ? (
+          <>
+            {/* 5-Hour Utilization */}
+            <div>
+              <div className="flex justify-between" style={{ fontSize: 10, marginBottom: 4 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>5h Usage</span>
+                <span style={{ fontWeight: 600, color: getUsageColor(usage.fiveHour ?? 0) }}>{usage.fiveHour ?? 0}%</span>
+              </div>
+              <div className="rounded-full overflow-hidden" style={{ height: 4, background: 'var(--bg-hover)' }}>
+                <div style={{ height: '100%', width: `${usage.fiveHour ?? 0}%`, background: getUsageColor(usage.fiveHour ?? 0), transition: 'width 0.5s ease' }} />
+              </div>
+              {usage.fiveHourResetAt && (
+                <div className="flex items-center" style={{ gap: 4, marginTop: 3, color: 'var(--text-tertiary)', fontSize: 9 }}>
+                  <Clock size={8} />
+                  <span>Resets {new Date(usage.fiveHourResetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                </div>
+              )}
+            </div>
+
+            {/* 7-Day Utilization */}
+            <div>
+              <div className="flex justify-between" style={{ fontSize: 10, marginBottom: 4 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>7d Usage</span>
+                <span style={{ fontWeight: 600, color: getUsageColor(usage.sevenDay ?? 0) }}>{usage.sevenDay ?? 0}%</span>
+              </div>
+              <div className="rounded-full overflow-hidden" style={{ height: 4, background: 'var(--bg-hover)' }}>
+                <div style={{ height: '100%', width: `${usage.sevenDay ?? 0}%`, background: getUsageColor(usage.sevenDay ?? 0), transition: 'width 0.5s ease' }} />
+              </div>
+              {usage.sevenDayResetAt && (
+                <div className="flex items-center" style={{ gap: 4, marginTop: 3, color: 'var(--text-tertiary)', fontSize: 9 }}>
+                  <Clock size={8} />
+                  <span>Resets {new Date(usage.sevenDayResetAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+                </div>
+              )}
+            </div>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

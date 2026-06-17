@@ -81,7 +81,7 @@ export default function App() {
 
   // Tab index → activity mapping for Ctrl+1-9
   const tabActivities: import('@/stores/navigation-store').ActivityId[] = [
-    'dashboard', 'terminal', 'sessions', 'explorer', 'git', 'notes', 'brain', 'chat', 'documents',
+    'dashboard', 'terminal', 'sessions', 'explorer', 'git', 'notes', 'tasks', 'chat', 'documents',
   ];
 
   // Global keyboard shortcuts
@@ -172,10 +172,6 @@ export default function App() {
             e.preventDefault();
             nav.setActivity('dashboard');
             break;
-          case 'b':
-            e.preventDefault();
-            nav.setActivity('brain');
-            break;
           case ',':
             e.preventDefault();
             // Settings (Ctrl+,)
@@ -224,10 +220,10 @@ export default function App() {
         {sidecarFailed ? (
           <>
             <div style={{ fontSize: 14, color: 'var(--error)', marginBottom: 20, textAlign: 'center', maxWidth: 400 }}>
-              Could not connect to Cortex Brain.
+              Could not connect to the Cortex sidecar.
               <br />
               <span style={{ color: 'var(--text-tertiary)', fontSize: 13 }}>
-                The brain may still be starting up — try clicking Retry.
+                The sidecar may still be starting up — try clicking Retry.
               </span>
             </div>
             <button
@@ -252,7 +248,7 @@ export default function App() {
         ) : (
           <>
             <div style={{ fontSize: 14, color: 'var(--text-tertiary)', marginBottom: 20 }}>
-              Connecting to Cortex Brain…
+              Connecting to Cortex sidecar…
             </div>
             <div style={{
               width: 28, height: 28, border: '3px solid var(--border)',

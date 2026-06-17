@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Search, Folder, Brain, MessageSquare, Bug, Lightbulb, X,
+  Search, Folder, MessageSquare, X,
   Terminal, GitBranch, Settings, LayoutDashboard, Play, FileText, Zap
 } from 'lucide-react';
-import { api } from '@/lib/api';
 import { useProjectStore } from '@/stores/project-store';
 import { useNavigationStore } from '@/stores/navigation-store';
 import { useSessionStore } from '@/stores/session-store';
@@ -13,7 +12,7 @@ interface CommandPaletteProps {
   onClose: () => void;
 }
 
-type ResultCategory = 'actions' | 'projects' | 'brains' | 'sessions' | 'patterns' | 'debug';
+type ResultCategory = 'actions' | 'projects' | 'sessions';
 
 interface QuickAction {
   id: string;
@@ -27,16 +26,13 @@ interface QuickAction {
 const CATEGORY_META: Record<ResultCategory, { label: string; icon: React.ElementType; color: string }> = {
   actions: { label: 'Quick Actions', icon: Zap, color: 'var(--yellow)' },
   projects: { label: 'Projects', icon: Folder, color: 'var(--accent)' },
-  brains: { label: 'Project Brains', icon: Brain, color: 'var(--mauve)' },
   sessions: { label: 'Session History', icon: MessageSquare, color: 'var(--blue)' },
-  patterns: { label: 'Patterns', icon: Lightbulb, color: 'var(--yellow)' },
-  debug: { label: 'Debug Memory', icon: Bug, color: 'var(--red)' },
 };
 
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Record<ResultCategory, any[]>>({
-    actions: [], projects: [], brains: [], sessions: [], patterns: [], debug: [],
+    actions: [], projects: [], sessions: [],
   });
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -56,9 +52,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       { id: 'act-term', title: 'Open Terminal', subtitle: 'Project shell and AI sessions', icon: Terminal, color: 'var(--blue)', handler: () => setActivity('terminal') },
       { id: 'act-chat', title: 'Open AI Chat', subtitle: 'Dedicated project AI assistant', icon: MessageSquare, color: 'var(--mauve)', handler: () => setActivity('chat') },
       { id: 'act-git', title: 'Git Management', subtitle: 'Branching, diffs, and commits', icon: GitBranch, color: 'var(--red)', handler: () => setActivity('git') },
-      { id: 'act-brain', title: 'Project Brain', subtitle: 'Edit architecture and conventions', icon: Brain, color: 'var(--yellow)', handler: () => setActivity('brain') },
       { id: 'act-docs', title: 'Document Builder', subtitle: 'Generate PDF, DOCX, and spreadsheets', icon: FileText, color: 'var(--green)', handler: () => setActivity('documents') },
-      { id: 'act-settings', title: 'App Settings', subtitle: 'Configure AI keys and masterpiece mode', icon: Settings, color: 'var(--text-tertiary)', handler: () => setActivity('settings') },
+      { id: 'act-settings', title: 'App Settings', subtitle: 'Configure AI keys and providers', icon: Settings, color: 'var(--text-tertiary)', handler: () => setActivity('settings') },
     ];
 
     if (activeProject) {
@@ -86,7 +81,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   useEffect(() => {
     if (open) {
       setQuery('');
-      setResults({ actions: quickActions, projects: [], brains: [], sessions: [], patterns: [], debug: [] });
+      setResults({ actions: quickActions, projects: [], sessions: [] });
       setTotal(quickActions.length);
       setSelectedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 50);
@@ -96,7 +91,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   // Debounced search
   useEffect(() => {
     if (!query.trim()) {
-      setResults({ actions: quickActions, projects: [], brains: [], sessions: [], patterns: [], debug: [] });
+      setResults({ actions: quickActions, projects: [], sessions: [] });
       setTotal(quickActions.length);
       return;
     }
@@ -109,15 +104,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           a.subtitle.toLowerCase().includes(query.toLowerCase())
         );
 
-        const data = await api.globalSearch(query);
-        const searchResults = data.results as Record<ResultCategory, any[]>;
-
-        setResults({
-          ...searchResults,
-          actions: filteredActions,
-        } as Record<ResultCategory, any[]>);
-
-        setTotal(filteredActions.length + data.total);
+        // Brain/pattern/debug global search was removed with the intelligence layer.
+        // The palette now surfaces quick actions only.
+        setResults({ actions: filteredActions, projects: [], sessions: [] });
+        setTotal(filteredActions.length);
         setSelectedIndex(0);
       } catch {
         // silent
@@ -132,7 +122,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   // Flatten results for keyboard navigation
   const flat = useMemo(() => {
     const items: { category: ResultCategory; item: any; index: number }[] = [];
-    const categories: ResultCategory[] = ['actions', 'projects', 'brains', 'sessions', 'patterns', 'debug'];
+    const categories: ResultCategory[] = ['actions', 'projects', 'sessions'];
 
     for (const cat of categories) {
       const categoryItems = results[cat] || [];
@@ -153,21 +143,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         setActiveProject(item.id);
         setActivity('dashboard');
         break;
-      case 'brains':
-        setActiveProject(item.project_id);
-        setActivity('brain');
-        break;
       case 'sessions':
         setActiveProject(item.project_id);
         viewSession(item.session_id);
-        break;
-      case 'patterns':
-        if (item.source_project_id) setActiveProject(item.source_project_id);
-        setActivity('brain');
-        break;
-      case 'debug':
-        if (item.source_project_id) setActiveProject(item.source_project_id);
-        setActivity('brain');
         break;
     }
   };
@@ -329,10 +307,7 @@ function renderTitle(cat: ResultCategory, item: any): string {
   switch (cat) {
     case 'actions': return item.title;
     case 'projects': return item.name;
-    case 'brains': return item.project_name;
     case 'sessions': return `${item.session_name} — ${item.prompt_text?.slice(0, 80)}`;
-    case 'patterns': return item.title;
-    case 'debug': return item.problem?.slice(0, 80);
   }
 }
 
@@ -340,9 +315,6 @@ function renderSubtitle(cat: ResultCategory, item: any): string {
   switch (cat) {
     case 'actions': return item.subtitle;
     case 'projects': return `${item.company || 'No company'} · ${item.type} · ${item.path}`;
-    case 'brains': return item.summary?.slice(0, 120) || 'No summary';
     case 'sessions': return `${item.project_name} · ${item.timestamp}`;
-    case 'patterns': return `${item.project_name || 'Global'} · ${item.description?.slice(0, 100)}`;
-    case 'debug': return `${item.project_name || 'Global'} · ${item.root_cause?.slice(0, 100)}`;
   }
 }

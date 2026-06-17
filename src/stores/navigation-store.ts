@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type ActivityId = 'dashboard' | 'terminal' | 'sessions' | 'explorer' | 'git' | 'notes' | 'tasks' | 'brain' | 'mempalace' | 'chat' | 'studio' | 'documents' | 'settings' | 'shadow' | 'browser';
+export type ActivityId = 'dashboard' | 'terminal' | 'sessions' | 'explorer' | 'git' | 'notes' | 'tasks' | 'chat' | 'studio' | 'documents' | 'settings' | 'shadow' | 'browser';
 
 interface NavigationStore {
   activeActivity: ActivityId;

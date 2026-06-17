@@ -3,7 +3,6 @@ import path from 'path';
 import fs from 'fs';
 import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/index.js';
-import { getProjectBrain } from '../chat/chat-service.js';
 
 interface RenderJob {
   id: string;
@@ -27,7 +26,6 @@ export function startRender(projectId: string): RenderJob {
   const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as any;
   if (!project) throw new Error('Project not found');
 
-  const brain = getProjectBrain(projectId);
   const jobId = uuid();
   const outputDir = path.join(process.env.HOME || '/tmp', '.cortex', 'renders');
   const outputPath = path.join(outputDir, `${project.name.replace(/\s+/g, '-')}-${jobId.slice(0, 8)}.mp4`);
@@ -55,10 +53,10 @@ export function startRender(projectId: string): RenderJob {
   const props = {
     projectName: project.name,
     projectType: project.type,
-    summary: brain?.summary || 'AI Development Workspace',
-    architecture: brain?.architectureNotes || '',
-    features: brain?.decisions || '',
-    conventions: brain?.conventions || '',
+    summary: project.description || 'AI Development Workspace',
+    architecture: '',
+    features: '',
+    conventions: '',
   };
   fs.writeFileSync(propsPath, JSON.stringify(props, null, 2));
 

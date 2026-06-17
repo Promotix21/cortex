@@ -5,8 +5,6 @@ import { getDb } from '../db/index.js';
 import {
   getChatHistory,
   clearChatHistory,
-  getProjectBrain,
-  updateProjectBrain,
 } from '../chat/chat-service.js';
 import { orchestrator } from '../orchestrator/index.js';
 import { v4 as uuid } from 'uuid';
@@ -200,18 +198,3 @@ chatRouter.get('/:projectId/export', (req, res) => {
   });
 });
 
-// --- Project Brain routes ---
-
-// GET /api/brain/:projectId — get project brain
-chatRouter.get('/brain/:projectId', (req, res) => {
-  const brain = getProjectBrain(req.params.projectId);
-  res.json({ brain: brain || { summary: '', architectureNotes: '', knownIssues: '', decisions: '', conventions: '', dependenciesNotes: '' } });
-});
-
-// PUT /api/brain/:projectId — update project brain
-chatRouter.put('/brain/:projectId', (req, res) => {
-  const fields = req.body;
-  updateProjectBrain(req.params.projectId, fields);
-  const brain = getProjectBrain(req.params.projectId);
-  res.json({ brain });
-});

@@ -61,6 +61,7 @@ export async function claudeAnalyze(prompt: string, options?: { timeoutMs?: numb
 /**
  * Check if a command exists in the system PATH.
  */
+
 export function shellExists(cmd: string): boolean {
   try {
     const isWin = process.platform === 'win32';
@@ -122,3 +123,51 @@ export function findClaudeBinary(): string | null {
   return null;
 }
 
+
+/**
+ * Find the Antigravity CLI (agy) binary path using multiple strategies.
+ * Returns the path string if found, null otherwise.
+ */
+export function findAntigravityBinary(): string | null {
+  const isWin = process.platform === 'win32';
+
+  // 1. Try which/where
+  try {
+    const checkCmd = isWin ? 'where.exe agy' : 'command -v agy';
+    const result = execSync(checkCmd, { encoding: 'utf-8', timeout: 5000 }).trim();
+    if (result) {
+      const first = result.split('\n')[0].trim();
+      if (fs.existsSync(first)) return first;
+    }
+  } catch { /* fall through */ }
+
+  // 2. Direct filesystem scan — agy installs to ~/.local/bin/agy on Unix
+  const candidates = isWin ? [
+    `${process.env.APPDATA}\\Antigravity\\agy.exe`,
+    `${process.env.LOCALAPPDATA}\\Antigravity\\agy.exe`,
+  ] : [
+    `${HOME}/.local/bin/agy`,
+    `${HOME}/.npm-global/bin/agy`,
+    '/usr/local/bin/agy',
+    '/usr/bin/agy',
+  ];
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  // 3. Scan ~/.nvm/versions/node/*/bin/agy (Linux only)
+  if (!isWin) {
+    const nvmDir = `${HOME}/.nvm/versions/node`;
+    if (fs.existsSync(nvmDir)) {
+      try {
+        for (const ver of fs.readdirSync(nvmDir)) {
+          const p = `${nvmDir}/${ver}/bin/agy`;
+          if (fs.existsSync(p)) return p;
+        }
+      } catch { /* ignore */ }
+    }
+  }
+
+  return null;
+}

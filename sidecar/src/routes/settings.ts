@@ -3,7 +3,7 @@ import { getDb } from '../db/index.js';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
-import { findClaudeBinary } from '../utils/binaries.js';
+import { findClaudeBinary, findAntigravityBinary } from '../utils/binaries.js';
 
 export const settingsRouter: ReturnType<typeof Router> = Router();
 
@@ -43,6 +43,34 @@ settingsRouter.get('/claude-status', (_req, res) => {
       }
     } catch {
       authenticated = false;
+    }
+  }
+
+  res.json({ installed, authenticated, version });
+});
+
+// GET /api/settings/antigravity-status — check Antigravity CLI status
+settingsRouter.get('/antigravity-status', (_req, res) => {
+  let installed = false;
+  let authenticated = false;
+  let version: string | null = null;
+
+  const antigravityPath = findAntigravityBinary();
+  installed = !!antigravityPath;
+
+  if (antigravityPath) {
+    try {
+      const result = spawnSync(antigravityPath, ['--version'], {
+        encoding: 'utf-8',
+        timeout: 8000,
+        env: { ...process.env, HOME },
+      });
+      if (result.status === 0 && result.stdout) {
+        version = result.stdout.trim().split('\n')[0] || null;
+        authenticated = true; // Assuming installed means authenticated for now, or adapt as needed
+      }
+    } catch {
+      // Ignored
     }
   }
 

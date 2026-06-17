@@ -3,13 +3,11 @@ import {
   Terminal,
   GitBranch,
   FileText,
-  Brain,
   MessageSquare,
   Settings,
   FolderOpen,
   Zap,
   FolderTree,
-  Sparkles,
   Activity,
   Globe,
   Clapperboard,
@@ -32,7 +30,6 @@ const topActivities: ActivityItem[] = [
   { id: 'git', icon: GitBranch, label: 'Git (Ctrl+5)' },
   { id: 'notes', icon: FileText, label: 'Notes (Ctrl+6)' },
   { id: 'tasks', icon: ListTodo, label: 'Tasks' },
-  { id: 'brain', icon: Brain, label: 'Intelligence (Ctrl+7)' },
   { id: 'chat', icon: MessageSquare, label: 'AI Chat (Ctrl+8)' },
   { id: 'documents', icon: FolderOpen, label: 'Documents (Ctrl+9)' },
   { id: 'shadow', icon: Activity, label: 'Shadow Terminal' },
@@ -41,7 +38,6 @@ const topActivities: ActivityItem[] = [
 ];
 
 const bottomActivities: ActivityItem[] = [
-  { id: 'mempalace', icon: Sparkles, label: 'Central MemPalace' },
   { id: 'settings', icon: Settings, label: 'Settings (Ctrl+,)' },
 ];
 

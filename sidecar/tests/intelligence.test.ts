@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { setupTestApp, teardownTestApp, apiFetch } from './helpers.js';
+import { getDb } from '../src/db/index.js';
 
 describe('Intelligence API', () => {
   beforeAll(async () => { await setupTestApp(); });
@@ -61,6 +62,24 @@ describe('Intelligence API', () => {
       expect(status).toBe(200);
       const { body } = await apiFetch(`/api/intelligence/patterns?project_id=${projectId}`);
       expect(body.patterns.length).toBe(0);
+    });
+  });
+
+  describe('Claude hooks', () => {
+    it('POST /prime ignores empty hook payloads', async () => {
+      const db = getDb();
+      const before = db.prepare("SELECT COUNT(*) as c FROM hook_consults WHERE hook_type = 'prime'").get() as { c: number };
+
+      const { status, body } = await apiFetch('/api/intelligence/prime', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+
+      expect(status).toBe(200);
+      expect(body).toBe(null);
+
+      const after = db.prepare("SELECT COUNT(*) as c FROM hook_consults WHERE hook_type = 'prime'").get() as { c: number };
+      expect(after.c).toBe(before.c);
     });
   });
 

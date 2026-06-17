@@ -2,11 +2,6 @@ import { AIOrchestrator, ConversationTurn } from '../orchestrator/index.js';
 import { AgentEvent, AgentContext } from '../orchestrator/adapters/base.js';
 import { ToolRuntime } from './tool-runtime.js';
 import { TOOLS_LIST } from '../mcp/mcp-server.js';
-import { assembleContext } from '../intelligence/context-injector.js';
-import { getProjectBrain } from '../chat/chat-service.js';
-import { getProjectStructureSummary } from '../intelligence/file-indexer.js';
-import { searchCodebase, formatSearchResults } from '../intelligence/search-engine.js';
-import { getDb } from '../db/index.js';
 import { v4 as uuid } from 'uuid';
 
 export interface RuntimeOptions {
@@ -34,36 +29,14 @@ export class AgentRuntime {
    */
   async *processMessage(input: string): AsyncGenerator<AgentEvent> {
     const { projectId, sessionId, maxIterations = 5 } = this.options;
-    const runId = uuid();
-    
-    // 1. Context Assembly
-    const { content: palaceContext } = assembleContext(projectId);
-    const db = getDb();
-    const project = db.prepare('SELECT path FROM projects WHERE id = ?').get(projectId) as any;
-    const brain = getProjectBrain(projectId);
 
-    // For tool-capable providers (Mistral, Bedrock) skip pre-injecting file tree and
-    // semantic search — the model fetches what it needs via Cortex MCP tools on demand.
-    // For non-tool providers (Kimi) inject upfront since they can't request context.
-    const orchestratorForCaps = AIOrchestrator.getInstance();
-    const { provider: capProvider } = orchestratorForCaps.getActiveProvider();
-    const capAdapter = orchestratorForCaps.getAdapter(capProvider) || orchestratorForCaps.getAdapter('claude-cli')!;
-    const hasTools = capAdapter?.capabilities.supportsFunctionCalling ?? false;
-
-    let structureSummary = '';
-    let semanticCodeContext = '';
-    if (!hasTools) {
-      structureSummary = getProjectStructureSummary(projectId);
-      const searchResults = await searchCodebase(projectId, project?.path || '', input);
-      semanticCodeContext = formatSearchResults(searchResults);
-    }
-    
-    // 2. Build System Prompt
+    // Build System Prompt. No brain/memory/codebase-map injection — tool-capable
+    // providers investigate via the Cortex MCP gateway on demand; others answer plainly.
     const orchestratorForPrompt = AIOrchestrator.getInstance();
     const { provider: activeProvider } = orchestratorForPrompt.getActiveProvider();
     const activeAdapter = orchestratorForPrompt.getAdapter(activeProvider) || orchestratorForPrompt.getAdapter('claude-cli')!;
-    const systemPrompt = this.buildSystemPrompt(brain, structureSummary, semanticCodeContext, palaceContext, activeAdapter?.capabilities.supportsFunctionCalling ?? false, this.options.launchBrief);
-    
+    const systemPrompt = this.buildSystemPrompt(activeAdapter?.capabilities.supportsFunctionCalling ?? false, this.options.launchBrief);
+
     const context: AgentContext = {
       projectId,
       sessionId,
@@ -123,25 +96,18 @@ export class AgentRuntime {
     yield { type: 'done', content: assistantResponse };
   }
 
-  private buildSystemPrompt(brain: any, structure: string, code: string, memory: string, supportsTools: boolean, launchBrief?: string): string {
+  private buildSystemPrompt(supportsTools: boolean, launchBrief?: string): string {
     const parts = [
       'You are Cortex, an autonomous AI Software Engineer.',
       ...(supportsTools
-        ? ['You have full access to Cortex workspace tools via the "cortex" gateway tool.', 'Use these tools to investigate the codebase, run tests, and manage the project.']
-        : ['Analyse the codebase context below and answer clearly. You cannot call external tools in this session.']),
+        ? ['You have access to Cortex workspace tools via the "cortex" gateway tool.', 'Use these tools to investigate the codebase, run tests, and manage the project.']
+        : ['Analyse the codebase directly and answer clearly. You cannot call external tools in this session.']),
     ];
 
     if (launchBrief?.trim()) {
       parts.push('', launchBrief.trim());
     }
 
-    if (!supportsTools) {
-      parts.push('', '## CODEBASE MAP', structure || 'Unknown.');
-      parts.push('', '## RELEVANT SNIPPETS', code || 'None.');
-    }
-
-    parts.push('', '## TEMPORAL MEMORY', memory || 'None.');
-    if (brain?.conventions) parts.push('', '## CONVENTIONS', brain.conventions);
     return parts.join('\n');
   }
 }

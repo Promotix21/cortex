@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { findClaudeBinary } from '../../utils/binaries.js';
+import { getActiveAccountDir } from '../../sessions/claude-accounts.js';
 import { ProviderAdapter, ProviderCapabilities, AgentContext, AgentEvent } from './base.js';
 
 export class ClaudeCliAdapter implements ProviderAdapter {
@@ -27,9 +28,10 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       const claudePath = findClaudeBinary() || 'claude';
       const claude = spawn(claudePath, ['-p', fullPrompt], {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { 
-          ...process.env, 
-          HOME: process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME 
+        env: {
+          ...process.env,
+          HOME: process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME,
+          CLAUDE_CONFIG_DIR: getActiveAccountDir(),
         },
       });
 

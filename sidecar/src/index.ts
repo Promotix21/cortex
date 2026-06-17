@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import fs from 'fs';
+import path from 'path';
 import { execSync } from 'child_process';
 import { initDb, closeDb, getDb } from './db/index.js';
 import { projectsRouter } from './routes/projects.js';
@@ -9,7 +11,6 @@ import { terminalsRouter } from './routes/terminals.js';
 import { chatRouter } from './routes/chat.js';
 import { notesRouter, tasksRouter } from './routes/notes.js';
 import { gitRouter } from './routes/git.js';
-import { intelligenceRouter } from './routes/intelligence.js';
 import { bridgeRouter } from './routes/bridge.js';
 import { referenceRouter } from './routes/reference.js';
 import { policiesRouter, playbooksRouter } from './routes/policies.js';
@@ -17,22 +18,18 @@ import { checkPolicy } from './routes/policy-check.js';
 import { workspaceRouter, contextRouter } from './routes/workspace.js';
 import { settingsRouter } from './routes/settings.js';
 import { explorerRouter } from './routes/explorer.js';
-import { mempalaceRouter } from './routes/mempalace.js';
 import { shadowRouter } from './routes/shadow.js';
 import { browserRouter } from './routes/browser.js';
 import { vaultRouter } from './routes/vault.js';
 import { getBrowserSession } from './browser/browser-session.js';
 import { getBridgeClient } from './bridge/bridge-client.js';
-import { getBackgroundWorker } from './intelligence/background-worker.js';
-import { jobsRouter } from './routes/jobs.js';
 import { budgetRouter } from './routes/budget.js';
 import { providersRouter } from './routes/providers.js';
+import { accountsRouter } from './routes/accounts.js';
 import { remotionRouter } from './routes/remotion.js';
 import { getSessionManager } from './sessions/session-manager.js';
 import { getTerminalManager } from './terminals/terminal-manager.js';
 import { startMCPServer, stopMCPServer } from './mcp/mcp-server.js';
-import { watchProject } from './intelligence/file-indexer.js';
-import { maybeRunBackfillOnBoot } from './intelligence/backfill.js';
 
 const PORT = 4700;
 const app = express();
@@ -61,12 +58,6 @@ const staleTerminals = dbClean.prepare("UPDATE terminals SET status = 'stopped' 
 if (staleTerminals.changes > 0) {
   console.log(`[cleanup] Marked ${staleTerminals.changes} stale terminal(s) as exited`);
 }
-// Clear any stale file locks left by a crashed process
-const staleLocks = dbClean.prepare("DELETE FROM file_locks WHERE 1=1").run();
-if (staleLocks.changes > 0) {
-  console.log(`[cleanup] Cleared ${staleLocks.changes} stale file lock(s)`);
-}
-
 // Initialize managers
 const sessionManager = getSessionManager();
 const terminalManager = getTerminalManager();
@@ -91,7 +82,6 @@ app.use('/api/chat', chatRouter);
 app.use('/api/notes', notesRouter);
 app.use('/api/tasks', tasksRouter);
 app.use('/api/git', gitRouter);
-app.use('/api/intelligence', intelligenceRouter);
 app.use('/api/bridge', bridgeRouter);
 
 app.use('/api/reference', referenceRouter);
@@ -101,13 +91,13 @@ app.use('/api/policies', policiesRouter);
 app.use('/api/playbooks', playbooksRouter);
 app.use('/api/workspace', workspaceRouter);
 app.use('/api/context', contextRouter);
-app.use('/api/jobs', jobsRouter);
 app.use('/api/budget', budgetRouter);
 app.use('/api/providers', providersRouter);
+// (jobs route removed — background intelligence worker deleted)
+app.use('/api/accounts', accountsRouter);
 app.use('/api/remotion', remotionRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/explorer', explorerRouter);
-app.use('/api/mempalace', mempalaceRouter);
 app.use('/api/shadow', shadowRouter);
 app.use('/api/browser', browserRouter);
 app.use('/api/vault', vaultRouter);
@@ -115,10 +105,6 @@ app.use('/api/vault', vaultRouter);
 // Start bridge client polling
 const bridgeClient = getBridgeClient();
 bridgeClient.start(3000);
-
-// Start background intelligence worker (every 5 min)
-const bgWorker = getBackgroundWorker();
-bgWorker.start(300000);
 
 // Start MCP server (port 4710)
 startMCPServer();
@@ -175,22 +161,31 @@ function startServerWithRetry(attempt = 0): Promise<ReturnType<typeof app.listen
 let server: ReturnType<typeof app.listen>;
 startServerWithRetry().then(srv => { server = srv; });
 
-// Initialize watchers AFTER the server is up — watchProject does synchronous
-// file indexing per project which can take many seconds across 20+ projects.
-// Doing this before app.listen() was blocking the port from opening, causing
-// the 15-second waitForSidecar timeout to expire with an empty project list.
+// One-time cleanup: delete leftover generated "intelligence" files from each project.
+// The brain layer that wrote these is gone; remove the artifacts it left behind.
 setImmediate(() => {
-  const allProjects = dbClean.prepare('SELECT id, path FROM projects').all() as any[];
-  for (const p of allProjects) {
-    watchProject(p.id, p.path);
+  try {
+    dbClean.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)');
+    const done = dbClean.prepare("SELECT value FROM settings WHERE key = 'intelligence_files_cleaned'").get() as { value?: string } | undefined;
+    if (done?.value === 'true') return;
+
+    const stale = ['.cortex-context.md', 'NEXT_SESSION_PROMPT.md', 'CORTEX_INTELLIGENCE_MASTER.md'];
+    const projects = dbClean.prepare('SELECT path FROM projects').all() as { path: string }[];
+    let removed = 0;
+    for (const { path: projPath } of projects) {
+      if (!projPath) continue;
+      for (const name of stale) {
+        const f = path.join(projPath, name);
+        try { if (fs.existsSync(f)) { fs.unlinkSync(f); removed++; } } catch { /* ignore */ }
+      }
+      // Per-session brief files were written to /tmp, cleaned by the OS; nothing to do here.
+    }
+    dbClean.prepare("INSERT INTO settings (key, value) VALUES ('intelligence_files_cleaned', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'").run();
+    if (removed > 0) console.log(`[cleanup] Removed ${removed} leftover intelligence file(s) from projects`);
+  } catch (err) {
+    console.warn('[cleanup] intelligence file cleanup skipped:', err);
   }
 });
-
-// Lazy boot-time backfill — kicks off only if there are unprocessed sessions.
-// Runs in the background; the API endpoint /intelligence/backfill/status reports progress.
-setTimeout(() => {
-  try { maybeRunBackfillOnBoot(); } catch (err) { console.warn('[backfill] boot run skipped:', err); }
-}, 5000);
 
 // Graceful shutdown
 function shutdown() {
@@ -198,7 +193,6 @@ function shutdown() {
   sessionManager.destroy();
   terminalManager.destroy();
   bridgeClient.stop();
-  bgWorker.stop();
   stopMCPServer();
   getBrowserSession().close().catch(() => {});
   server.close();

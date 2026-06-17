@@ -218,7 +218,6 @@ export function ChatInput({ projectId, disabled }: ChatInputProps) {
       <div className="flex items-center justify-between" style={{ marginTop: 8, padding: '0 4px' }}>
         <span className="flex items-center" style={{ gap: 6, fontSize: 12, color: 'var(--text-tertiary)' }}>
           <ActiveProviderBadge provider={activeProvider} model={activeModel} />
-          <span>· Project Brain injected as context</span>
           {attachedFiles.length > 0 && <span>· {attachedFiles.length} file(s) attached</span>}
         </span>
       </div>

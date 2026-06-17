@@ -5,9 +5,6 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import { execFile } from 'child_process';
-import { scanProject } from '../intelligence/project-scanner.js';
-import { indexProject, getProjectStructureSummary, watchProject, unwatchProject } from '../intelligence/file-indexer.js';
-import { injectContext } from '../intelligence/context-injector.js';
 
 export const projectsRouter: ReturnType<typeof Router> = Router();
 
@@ -217,42 +214,8 @@ projectsRouter.post('/', async (req, res) => {
       fileCount = items.filter(i => !i.startsWith('.')).length;
     } catch { /* */ }
 
-    let scanResult = null;
-
-    if (fileCount > 0) {
-      // EXISTING PROJECT — deep scan NOW (before responding)
-      console.log(`[projects] Existing project detected (${fileCount} items). Running deep scan...`);
-      try {
-        scanResult = await scanProject(id, projectPath);
-        console.log(`[projects] Scan complete: ${scanResult.summary}`);
-
-        // Update project type if scanner found a better one
-        if (scanResult.detectedStacks.length > 0) {
-          const betterType = scanResult.detectedStacks[0].toLowerCase().replace(/\s+/g, '-');
-          db.prepare('UPDATE projects SET type = ? WHERE id = ?').run(betterType, id);
-        }
-      } catch (err: any) {
-        console.error(`[projects] Scan failed for ${name}:`, err.message);
-      }
-
-      // Inject .cortex-context.md immediately so it has real data from day one
-      try {
-        const ctx = await injectContext(id, projectPath);
-        if (ctx.written) {
-          console.log(`[projects] Context injected: ${ctx.tokenCount} tokens → .cortex-context.md`);
-        }
-      } catch (err: any) {
-        console.error(`[projects] Context injection failed:`, err.message);
-      }
-    } else {
-      console.log(`[projects] New/empty project — skipping scan`);
-    }
-
-    // Start watcher
-    watchProject(id, projectPath);
-
     const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
-    res.status(201).json({ project, scan: scanResult });
+    res.status(201).json({ project, scan: null });
   } catch (err: any) {
     if (err.message?.includes('UNIQUE constraint failed')) {
       res.status(409).json({ error: 'A project with this path already exists' });
@@ -299,66 +262,8 @@ projectsRouter.delete('/:id', (req, res) => {
     return;
   }
 
-  // Stop watcher
-  unwatchProject(req.params.id);
-
   db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id);
   res.json({ success: true });
-});
-
-// POST /api/projects/:id/scan — manually trigger project scan
-projectsRouter.post('/:id/scan', async (req, res) => {
-  const db = getDb();
-  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id) as any;
-  if (!project) {
-    res.status(404).json({ error: 'Project not found' });
-    return;
-  }
-
-  try {
-    const result = await scanProject(project.id, project.path);
-
-    // Update project type if scanner found a better one
-    if (result.detectedStacks.length > 0) {
-      const betterType = result.detectedStacks[0].toLowerCase().replace(/\s+/g, '-');
-      db.prepare('UPDATE projects SET type = ?, updated_at = ? WHERE id = ?')
-        .run(betterType, new Date().toISOString(), project.id);
-    }
-
-    // Re-inject .cortex-context.md with fresh brain data
-    try {
-      const ctx = await injectContext(project.id, project.path);
-      console.log(`[projects] Context re-injected after scan: ${ctx.tokenCount} tokens`);
-    } catch { /* non-fatal */ }
-
-    res.json({ scan: result });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /api/projects/:id/files — get file index for a project
-projectsRouter.get('/:id/files', (req, res) => {
-  const db = getDb();
-  const { type } = req.query;
-
-  let query = 'SELECT * FROM file_index WHERE project_id = ?';
-  const params: any[] = [req.params.id];
-
-  if (type) {
-    query += ' AND file_type = ?';
-    params.push(type);
-  }
-
-  query += ' ORDER BY file_type, file_path';
-  const files = db.prepare(query).all(...params);
-  res.json({ files, total: files.length });
-});
-
-// GET /api/projects/:id/structure — get condensed structure summary
-projectsRouter.get('/:id/structure', (req, res) => {
-  const summary = getProjectStructureSummary(req.params.id);
-  res.json({ summary });
 });
 
 // GET /api/projects/:id/documents — list .md, .docx, .xlsx, .pdf files

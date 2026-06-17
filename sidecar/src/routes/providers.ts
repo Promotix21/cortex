@@ -32,6 +32,12 @@ providersRouter.get('/status', (req, res) => {
         models: ['claude-code'],
       },
       {
+        id: 'antigravity-cli',
+        displayName: 'Antigravity (CLI)',
+        isActive: provider === 'antigravity-cli',
+        models: ['antigravity'],
+      },
+      {
         id: 'bedrock',
         displayName: 'AWS Bedrock — Claude',
         isActive: provider === 'bedrock',
@@ -60,10 +66,10 @@ providersRouter.get('/status', (req, res) => {
   });
 });
 
-// POST /api/providers/switch — { provider: 'claude-cli' | 'bedrock' | 'devstral' | 'kimi', model?: string }
+// POST /api/providers/switch — { provider: 'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi', model?: string }
 providersRouter.post('/switch', (req, res) => {
   const { provider, model } = req.body;
-  const valid: ActiveProvider[] = ['claude-cli', 'bedrock', 'devstral', 'kimi'];
+  const valid: ActiveProvider[] = ['claude-cli', 'antigravity-cli', 'bedrock', 'devstral', 'kimi'];
   if (!provider || !valid.includes(provider)) {
     res.status(400).json({ error: `provider must be one of: ${valid.join(', ')}` });
     return;
@@ -79,6 +85,7 @@ providersRouter.post('/switch', (req, res) => {
 
   const messages: Record<ActiveProvider, string> = {
     'claude-cli': 'Switched to Claude Pro (CLI)',
+    'antigravity-cli': 'Switched to Antigravity (CLI)',
     'bedrock': `Switched to AWS Bedrock — ${resolvedModel === BEDROCK_OPUS ? 'Claude Opus 4.7' : 'Claude Sonnet 4.6'}`,
     'devstral': 'Switched to Mistral Large 3 (25.12) via AWS Bedrock',
     'kimi': 'Switched to Kimi K2 Instruct via NVIDIA NIM',

@@ -3,6 +3,11 @@ import { ProviderAdapter, ProviderCapabilities, AgentContext, AgentEvent } from 
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   readonly capabilities: ProviderCapabilities;
 
+  // OpenAI requires: assistant(tool_calls) → tool(results).
+  // Store the assistant's tool_calls message from the previous iteration so we can
+  // re-inject it before tool result messages on the next call.
+  private pendingAssistantMessage: any = null;
+
   constructor(
     readonly id: string,
     private baseUrl: string,
@@ -27,16 +32,21 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   ): AsyncGenerator<AgentEvent> {
     try {
       const messages: any[] = [{ role: 'system', content: context.systemPrompt }];
-      
+
       for (const turn of context.history) {
         messages.push({ role: turn.role, content: turn.content });
       }
 
-      if (toolResults && toolResults.length > 0) {
+      if (toolResults?.length > 0 && this.pendingAssistantMessage) {
+        // Re-inject the assistant's tool_calls message, then the tool results.
+        // OpenAI requires: assistant(tool_calls) → tool(result) in sequence.
+        messages.push(this.pendingAssistantMessage);
         for (const tr of toolResults) {
           messages.push({ role: 'tool', tool_call_id: tr.callId, content: JSON.stringify(tr.result ?? tr.error ?? '') });
         }
       }
+
+      this.pendingAssistantMessage = null;
 
       messages.push({ role: 'user', content: prompt });
 
@@ -65,6 +75,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
       if (!response.ok) {
         if (response.status === 429) throw new Error('Rate limit hit — NVIDIA NIM allows ~40 req/min. Wait a moment and retry.');
+        if (response.status === 502 || response.status === 503) throw new Error(`${this.modelId} is temporarily unavailable on NVIDIA NIM (${response.status}). Try again in a minute or switch provider.`);
         throw new Error(`API error: ${response.status}`);
       }
       
@@ -102,18 +113,28 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         }
       }
 
-      for (const tc of Object.values(toolCallAccum)) {
-        try {
-          yield { 
-            type: 'tool_use', 
-            id: tc.id, 
-            name: tc.name, 
-            args: JSON.parse(tc.args || '{}') 
-          };
-        } catch { /* malformed args JSON */ }
+      const toolCallList = Object.values(toolCallAccum);
+      if (toolCallList.length > 0) {
+        // Store the assistant's tool_calls message for re-injection on the next call.
+        this.pendingAssistantMessage = {
+          role: 'assistant',
+          content: null,
+          tool_calls: toolCallList.map(tc => ({
+            id: tc.id,
+            type: 'function',
+            function: { name: tc.name, arguments: tc.args }
+          }))
+        };
+
+        for (const tc of toolCallList) {
+          try {
+            yield { type: 'tool_use', id: tc.id, name: tc.name, args: JSON.parse(tc.args || '{}') };
+          } catch { /* malformed args JSON */ }
+        }
       }
 
     } catch (err: any) {
+      this.pendingAssistantMessage = null;
       yield { type: 'error', content: `${this.id} error: ${err.message}` };
     }
   }

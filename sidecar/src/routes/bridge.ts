@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import { getBridgeClient } from '../bridge/bridge-client.js';
 import { v4 as uuid } from 'uuid';
-import { createErrorSignature } from '../intelligence/error-normalizer.js';
+
+// Lightweight inline error signature (the old error-normalizer was part of the
+// removed intelligence layer). Good enough to dedupe identical console errors.
+function createErrorSignature(type: string, message: string): string {
+  return `${type}:${message.replace(/\d+/g, '#').slice(0, 120)}`;
+}
 
 export const bridgeRouter: ReturnType<typeof Router> = Router();
 

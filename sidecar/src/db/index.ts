@@ -45,12 +45,6 @@ export function initDb(): Database.Database {
   // Migrations — add columns that may be missing from older schemas
   const migrations = [
     "ALTER TABLE projects ADD COLUMN company TEXT DEFAULT NULL",
-    // MemPalace: temporal columns on project_brain
-    "ALTER TABLE project_brain ADD COLUMN valid_from TEXT DEFAULT (datetime('now'))",
-    "ALTER TABLE project_brain ADD COLUMN valid_until TEXT DEFAULT NULL",
-    // MemPalace: room tags on intelligence tables
-    "ALTER TABLE pattern_memory ADD COLUMN room_tag TEXT",
-    "ALTER TABLE debug_memory ADD COLUMN room_tag TEXT",
     "ALTER TABLE notes ADD COLUMN room_tag TEXT",
     // Token tracking: actual parsed counts from Claude Code output
     "ALTER TABLE session_metrics ADD COLUMN tokens_actual INTEGER NOT NULL DEFAULT 0",
@@ -60,6 +54,26 @@ export function initDb(): Database.Database {
   ];
   for (const sql of migrations) {
     try { db.exec(sql); } catch { /* column already exists */ }
+  }
+
+  // Teardown of the removed "project intelligence"/brain layer. These tables are no
+  // longer written or read by any code (Cortex is now an orchestration shell). Drop
+  // them so they don't linger. SCHEMA_SQL still uses CREATE TABLE IF NOT EXISTS, so
+  // they are recreated-then-dropped on each boot — net result: absent. FK enforcement
+  // is toggled off for the drop because captured_errors references debug_memory.
+  const droppedIntelTables = [
+    'project_brain', 'pattern_memory', 'debug_memory', 'knowledge_graph',
+    'hook_consults', 'session_observations', 'cross_project_patterns',
+    'global_knowledge', 'company_insights', 'context_priorities', 'api_changes',
+    'file_index', 'file_imports', 'file_locks', 'aaak_cache',
+  ];
+  try {
+    db.pragma('foreign_keys = OFF');
+    for (const t of droppedIntelTables) {
+      try { db.exec(`DROP TABLE IF EXISTS ${t}`); } catch { /* ignore */ }
+    }
+  } finally {
+    db.pragma('foreign_keys = ON');
   }
 
   console.log(`[db] SQLite initialized at ${dbPath}`);

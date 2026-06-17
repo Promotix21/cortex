@@ -2,8 +2,17 @@ import { useSessionStore } from '@/stores/session-store';
 import { useProjectStore } from '@/stores/project-store';
 import { useNavigationStore } from '@/stores/navigation-store';
 import { useEffect, useState, useRef } from 'react';
-import { Zap, ChevronDown, Circle, Cloud, Terminal, ChevronUp, Code2 } from 'lucide-react';
+import { Zap, ChevronDown, Circle, Cloud, Terminal, ChevronUp, Code2, User } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
+
+interface ClaudeAccount {
+  configDir: string;
+  label: string;
+  isDefault: boolean;
+  hasCredentials: boolean;
+  isActive: boolean;
+}
 
 export function TopBar() {
   const { activeSessions, liveProjects, fetchActiveSessions, fetchLiveWork, toggleDashboard } = useSessionStore();
@@ -11,11 +20,16 @@ export function TopBar() {
   const setActiveProject = useProjectStore(s => s.setActiveProject);
   const setActivity = useNavigationStore(s => s.setActivity);
 
-  const [activeProvider, setActiveProvider] = useState<'claude-cli' | 'bedrock' | 'devstral' | 'kimi'>('claude-cli');
+  const [activeProvider, setActiveProvider] = useState<'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi'>('claude-cli');
   const [activeModel, setActiveModel] = useState('');
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const providerMenuRef = useRef<HTMLDivElement>(null);
+
+  const [accounts, setAccounts] = useState<ClaudeAccount[]>([]);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const activeAccount = accounts.find(a => a.isActive);
 
   useEffect(() => {
     fetchActiveSessions();
@@ -29,24 +43,45 @@ export function TopBar() {
 
   useEffect(() => {
     api.getProviderStatus().then(s => {
-      setActiveProvider(s.activeProvider as 'claude-cli' | 'bedrock' | 'devstral' | 'kimi');
+      setActiveProvider(s.activeProvider as 'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi');
       setActiveModel(s.activeModel);
     });
+    api.getAccounts().then(r => setAccounts(r.accounts));
   }, []);
 
-  // Close menu on outside click
+  // Close menus on outside click
   useEffect(() => {
-    if (!providerMenuOpen) return;
+    if (!providerMenuOpen && !accountMenuOpen) return;
     const handler = (e: MouseEvent) => {
       if (providerMenuRef.current && !providerMenuRef.current.contains(e.target as Node)) {
         setProviderMenuOpen(false);
       }
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [providerMenuOpen]);
+  }, [providerMenuOpen, accountMenuOpen]);
 
-  const switchProvider = async (provider: 'claude-cli' | 'bedrock' | 'devstral' | 'kimi', model?: string) => {
+  const switchAccount = async (configDir: string) => {
+    setAccountMenuOpen(false);
+    const current = accounts.find(a => a.isActive)?.configDir;
+    if (configDir === current) return;
+    try {
+      const result = await api.switchAccount(configDir);
+      setAccounts(accs => accs.map(a => ({ ...a, isActive: a.configDir === result.activeDir })));
+      toast.success(`Claude account: ${result.label}`, {
+        description: 'New terminals and sessions will use this account.',
+      });
+    } catch (err) {
+      toast.error('Failed to switch account', {
+        description: err instanceof Error ? err.message : 'Unknown error',
+      });
+    }
+  };
+
+  const switchProvider = async (provider: 'claude-cli' | 'antigravity-cli' | 'bedrock' | 'devstral' | 'kimi', model?: string) => {
     setSwitching(true);
     setProviderMenuOpen(false);
     try {
@@ -71,6 +106,8 @@ export function TopBar() {
     ? 'Devstral 2'
     : activeProvider === 'kimi'
     ? 'Kimi K2.6'
+    : activeProvider === 'antigravity-cli'
+    ? 'Antigravity CLI'
     : 'Claude Pro';
 
   const providerColor = activeProvider === 'bedrock'
@@ -79,6 +116,8 @@ export function TopBar() {
     ? { bg: 'rgba(16, 185, 129, 0.12)', border: 'rgba(16, 185, 129, 0.25)', text: '#34d399' }
     : activeProvider === 'kimi'
     ? { bg: 'rgba(59, 130, 246, 0.12)', border: 'rgba(59, 130, 246, 0.25)', text: '#60a5fa' }
+    : activeProvider === 'antigravity-cli'
+    ? { bg: 'rgba(14, 165, 233, 0.12)', border: 'rgba(14, 165, 233, 0.25)', text: '#38bdf8' }
     : { bg: 'rgba(139, 92, 246, 0.12)', border: 'rgba(139, 92, 246, 0.25)', text: '#a78bfa' };
 
   return (
@@ -137,6 +176,63 @@ export function TopBar() {
         )}
       </div>
 
+      {/* Claude account switcher pill — only when more than one account exists */}
+      {accounts.length > 1 && (
+        <div style={{ position: 'relative' }} ref={accountMenuRef}>
+          <button
+            onClick={() => setAccountMenuOpen(o => !o)}
+            className="flex items-center rounded-lg transition-colors"
+            style={{
+              gap: 6,
+              padding: '5px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              background: 'rgba(148, 163, 184, 0.12)',
+              color: '#cbd5e1',
+              border: '1px solid rgba(148, 163, 184, 0.25)',
+              whiteSpace: 'nowrap',
+              cursor: 'pointer',
+            }}
+            title="Switch Claude account"
+          >
+            <User size={12} />
+            <span>{activeAccount?.label ?? 'Account'}</span>
+            {accountMenuOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+          </button>
+
+          {accountMenuOpen && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 6px)',
+                right: 0,
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '6px 0',
+                minWidth: 220,
+                zIndex: 100,
+                boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+              }}
+            >
+              <div style={{ padding: '4px 12px 8px', fontSize: 11, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Claude Account
+              </div>
+              {accounts.map(acc => (
+                <ProviderOption
+                  key={acc.configDir}
+                  label={acc.label}
+                  sublabel={acc.hasCredentials ? (acc.isDefault ? '~/.claude · logged in' : 'logged in') : 'not logged in'}
+                  icon={<User size={13} />}
+                  active={acc.isActive}
+                  onClick={() => switchAccount(acc.configDir)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Provider switcher pill */}
       <div style={{ position: 'relative' }} ref={providerMenuRef}>
         <button
@@ -160,6 +256,7 @@ export function TopBar() {
           {activeProvider === 'bedrock' ? <Cloud size={12} />
             : activeProvider === 'devstral' ? <Code2 size={12} />
             : activeProvider === 'kimi' ? <Zap size={12} />
+            : activeProvider === 'antigravity-cli' ? <Terminal size={12} />
             : <Terminal size={12} />
           }
           <span>{switching ? 'Switching…' : providerLabel}</span>
@@ -191,6 +288,13 @@ export function TopBar() {
               icon={<Terminal size={13} />}
               active={activeProvider === 'claude-cli'}
               onClick={() => switchProvider('claude-cli')}
+            />
+            <ProviderOption
+              label="Antigravity (CLI)"
+              sublabel="Your Google account"
+              icon={<Terminal size={13} />}
+              active={activeProvider === 'antigravity-cli'}
+              onClick={() => switchProvider('antigravity-cli')}
             />
 
             <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />

@@ -2,6 +2,7 @@ import * as pty from 'node-pty';
 import { EventEmitter } from 'events';
 import { v4 as uuid } from 'uuid';
 import { getDb } from '../db/index.js';
+import { getActiveAccountDir } from './claude-accounts.js';
 import os from 'os';
 
 export interface SessionInfo {
@@ -136,6 +137,8 @@ export class SessionManager extends EventEmitter {
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',
           FORCE_COLOR: '3',
+          // Claude account switcher — run `claude` under the selected account.
+          CLAUDE_CONFIG_DIR: getActiveAccountDir(),
         } as Record<string, string>,
       });
     }
